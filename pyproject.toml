@@ -63,7 +63,7 @@ ipython = "^8.31.0"
 pygraphviz = ["pygraphviz"]
 
 [build-system]
-requires = ["poetry-core==1.8.2"]  # Enforces specific Poetry version
+requires = ["poetry-core>=1.9.0,<3.0.0"]
 build-backend = "poetry.core.masonry.api"
 
 [tool.black]
