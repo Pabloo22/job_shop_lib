@@ -1,5 +1,6 @@
 import pytest
 
+from job_shop_lib import JobShopInstance
 from job_shop_lib.exceptions import NoSolutionFoundError
 from job_shop_lib.constraint_programming import ORToolsSolver
 
@@ -102,6 +103,36 @@ def test_solver_with_arrival_times_and_deadlines(example_job_shop_instance):
             completion_time = start_time + operation.duration
             assert start_time >= arrival_times[job_index][op_index]
             assert completion_time <= deadlines[job_index][op_index]
+
+
+def test_release_date_delays_successor_beyond_total_duration():
+    instance = JobShopInstance.from_matrices(
+        duration_matrix=[[2, 3]],
+        machines_matrix=[[0, 1]],
+        release_dates_matrix=[[10, 0]],
+    )
+
+    schedule = ORToolsSolver().solve(instance)
+
+    assert schedule.makespan() == 15
+    assert schedule.schedule[1][0].start_time == 12
+
+
+def test_arrival_times_override_release_dates_and_respect_deadlines():
+    instance = JobShopInstance.from_matrices(
+        duration_matrix=[[2], [3]],
+        machines_matrix=[[0], [0]],
+        release_dates_matrix=[[1], [1]],
+    )
+    solver = ORToolsSolver()
+    arrivals = [[10], [10]]
+    schedule = solver.solve(
+        instance, arrival_times=arrivals, deadlines=[[12], [15]]
+    )
+
+    assert schedule.makespan() == 15
+    with pytest.raises(NoSolutionFoundError):
+        solver.solve(instance, arrival_times=arrivals, deadlines=[[12], [14]])
 
 
 def test_infeasible_constraints(minimal_infeasible_instance):
