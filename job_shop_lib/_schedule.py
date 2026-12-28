@@ -77,11 +77,14 @@ class Schedule:
         if schedule is None:
             schedule = [[] for _ in range(instance.num_machines)]
 
-        Schedule.check_schedule(schedule)
-
         self.instance: JobShopInstance = instance
-        self._schedule = schedule
         self.metadata: dict[str, Any] = metadata
+        self._set_schedule(schedule)
+
+    def _set_schedule(self, schedule: list[list[ScheduledOperation]]):
+        """Validate the schedule and rebuild its derived operation data."""
+        Schedule.check_schedule(schedule)
+        self._schedule = schedule
         self.operation_to_scheduled_operation: dict[
             Operation, ScheduledOperation
         ] = {
@@ -113,8 +116,7 @@ class Schedule:
 
     @schedule.setter
     def schedule(self, new_schedule: list[list[ScheduledOperation]]):
-        Schedule.check_schedule(new_schedule)
-        self._schedule = new_schedule
+        self._set_schedule(new_schedule)
 
     def to_dict(self) -> dict:
         """Returns a dictionary representation of the schedule.
@@ -248,9 +250,6 @@ class Schedule:
     def reset(self):
         """Resets the schedule to an empty state."""
         self.schedule = [[] for _ in range(self.instance.num_machines)]
-        self.operation_to_scheduled_operation = {}
-        self.num_scheduled_operations = 0
-        self.operation_with_latest_end_time = None
 
     def makespan(self) -> int:
         """Returns the makespan of the schedule.

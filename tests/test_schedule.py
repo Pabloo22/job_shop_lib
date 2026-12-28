@@ -275,6 +275,20 @@ def test_last_operation_empty_schedule():
     )
 
 
+def test_replace_schedule_updates_operation_state(complete_schedule: Schedule):
+    first = complete_schedule.schedule[0][0]
+    partial = [[] for _ in complete_schedule.schedule]
+    partial[0].append(first)
+    complete_schedule.schedule = partial
+
+    assert not complete_schedule.is_complete()
+    assert complete_schedule.makespan() == first.end_time
+    assert complete_schedule.num_scheduled_operations == 1
+    assert complete_schedule.operation_to_scheduled_operation == {
+        first.operation: first
+    }
+
+
 def test_operation_to_scheduled_operation(complete_schedule: Schedule):
     # Check that the associated scheduled operation is correct
     for machine_schedule in complete_schedule.schedule:
