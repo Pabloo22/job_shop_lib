@@ -1,5 +1,6 @@
 import pytest
 
+from job_shop_lib import JobShopInstance, Operation
 from job_shop_lib.exceptions import NoSolutionFoundError
 from job_shop_lib.constraint_programming import ORToolsSolver
 
@@ -117,3 +118,18 @@ def test_infeasible_constraints(minimal_infeasible_instance):
             arrival_times=arrival_times,
             deadlines=deadlines,
         )
+
+
+@pytest.mark.parametrize(
+    "release_date, arrival_times, deadline",
+    [(10, None, None), (0, [[10]], None), (10, None, 13)],
+)
+def test_solver_allows_idle_time_before_release(
+    release_date, arrival_times, deadline
+):
+    operation = Operation(0, 3, release_date=release_date, deadline=deadline)
+    instance = JobShopInstance([[operation]])
+
+    schedule = ORToolsSolver().solve(instance, arrival_times=arrival_times)
+
+    assert schedule.makespan() == 13
