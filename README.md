@@ -100,6 +100,12 @@ create_gantt_chart_gif(  # Creates the gif above
 ```bash
 pip install job-shop-lib
 ```
+
+Version 2 is in beta. `pip` only installs beta versions if you ask for them:
+
+```bash
+pip install --pre job-shop-lib
+```
 <!-- end installation -->
 
 ## Quick Start :rocket:
@@ -326,6 +332,9 @@ The library generalizes this graph by allowing the addition of job nodes and a g
 
 
 The `SingleJobShopGraphEnv` allows to learn from a single job shop instance, while the `MultiJobShopGraphEnv` generates a new instance at each reset. For an in-depth explanation of the environments see chapter 7 of my [Bachelor's thesis](https://www.arxiv.org/abs/2506.13781).
+
+> [!IMPORTANT]
+> This example needs version 2, which is in beta. Install it with `pip install --pre job-shop-lib`. If you are using version 1, see [what has changed](docs/source/upgrading_to_v2.md).
 
 ```python
 import random
