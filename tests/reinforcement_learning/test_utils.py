@@ -6,8 +6,8 @@ from job_shop_lib.exceptions import ValidationError
 from job_shop_lib import Operation, JobShopInstance, ScheduledOperation
 from job_shop_lib.dispatching import Dispatcher
 from job_shop_lib.reinforcement_learning import (
-    add_padding,
     create_edge_type_dict,
+    add_padding,
     map_values,
     get_optimal_actions,
     get_deadline_violation_penalty,
@@ -425,7 +425,7 @@ def test_get_optimal_actions_initial_and_after_step(
     ]
 
     # Compute mapping and expected optimal ids
-    mapping = get_optimal_actions(optimal_obs, actions)
+    mapping = get_optimal_actions(optimal_obs, actions, None)
     expected_ones = {
         (op.operation_id, op.machine_id, op.job_id)
         for op in optimal_obs.optimal_available
@@ -443,7 +443,7 @@ def test_get_optimal_actions_initial_and_after_step(
     actions = [
         (op.operation_id, op.machine_id, op.job_id) for op in available_ops
     ]
-    mapping = get_optimal_actions(optimal_obs, actions)
+    mapping = get_optimal_actions(optimal_obs, actions, None)
     expected_ones = {
         (op.operation_id, op.machine_id, op.job_id)
         for op in optimal_obs.optimal_available
@@ -473,7 +473,7 @@ def test_get_optimal_actions_marks_non_optimal_zero(
     else:
         actions_with_fake = []
 
-    mapping = get_optimal_actions(optimal_obs, actions_with_fake)
+    mapping = get_optimal_actions(optimal_obs, actions_with_fake, None)
 
     # Fake action should be marked as non-optimal (0)
     if actions_with_fake:

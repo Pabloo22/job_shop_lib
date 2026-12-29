@@ -1,13 +1,15 @@
 """Utility functions for reinforcement learning."""
 
+from collections.abc import Iterable
 from typing import TypeVar, Any
 
 import numpy as np
 from numpy.typing import NDArray
 
-from job_shop_lib import ScheduledOperation
+from job_shop_lib import Operation, ScheduledOperation
 from job_shop_lib.exceptions import ValidationError
 from job_shop_lib.dispatching import OptimalOperationsObserver, Dispatcher
+from job_shop_lib.graphs import JobShopGraph, NodeType
 
 T = TypeVar("T", bound=np.number)
 
@@ -166,31 +168,118 @@ def map_values(array: NDArray[T], mapping: dict[int, int]) -> NDArray[T]:
         ) from e
 
 
+def has_node_type(job_shop_graph: JobShopGraph, node_type: NodeType) -> bool:
+    """Returns whether the graph has, or had before removing them, nodes of the
+    given type."""
+    return node_type.name.lower() in job_shop_graph.removed_nodes
+
+
+def get_operation_and_machine_id(
+    job_shop_graph: JobShopGraph, operation_node_id: int, machine_node_id: int
+) -> tuple[Operation, int]:
+    """Returns the operation and the machine that an action refers to.
+
+    Args:
+        job_shop_graph:
+            The current graph of the environment.
+        operation_node_id:
+            The local id of the operation node.
+        machine_node_id:
+            The local id of the machine node, or the id of the machine in the
+            instance if the graph does not have machine nodes. It can be -1 if
+            the operation can only be processed by one machine.
+
+    Returns:
+        A tuple with the operation and the id of the machine in the instance.
+
+    Raises:
+        ValidationError:
+            If there are no nodes with these ids, or if the operation cannot be
+            processed by the machine.
+    """
+    operation_node = job_shop_graph.nodes_map.get(
+        (NodeType.OPERATION.name.lower(), operation_node_id)
+    )
+    if operation_node is None:
+        raise ValidationError(
+            f"There is no operation node with id {operation_node_id}."
+        )
+    operation = operation_node.operation
+
+    if machine_node_id == -1:
+        if len(operation.machines) > 1:
+            raise ValidationError(
+                f"Operation {operation} requires a machine_id."
+            )
+        return operation, operation.machine_id
+
+    machine_id = machine_node_id
+    if has_node_type(job_shop_graph, NodeType.MACHINE):
+        machine_node = job_shop_graph.nodes_map.get(
+            (NodeType.MACHINE.name.lower(), machine_node_id)
+        )
+        if machine_node is None:
+            raise ValidationError(
+                f"There is no machine node with id {machine_node_id}."
+            )
+        machine_id = machine_node.machine_id
+
+    if machine_id not in operation.machines:
+        raise ValidationError(
+            f"Operation {operation} cannot be processed by machine "
+            f"{machine_id}."
+        )
+    return operation, machine_id
+
+
 def get_optimal_actions(
     optimal_ops_observer: OptimalOperationsObserver,
-    available_operations_with_ids: list[tuple[int, int, int]],
+    available_operations_with_ids: (
+        Iterable[tuple[int, int, int]] | NDArray[np.int32]
+    ),
+    job_shop_graph: JobShopGraph | None,
 ) -> dict[tuple[int, int, int], int]:
     """Indicates if each action is optimal according to a
     :class:`~job_shop_lib.dispatching.OptimalOperationsObserver` instance.
 
     Args:
-        optimal_ops_observer: The observer that provides optimal operations.
-        available_operations_with_ids: List of available operations with their
-        IDs (operation_id, machine_id, job_id).
+        optimal_ops_observer:
+            The observer that provides optimal operations.
+        available_operations_with_ids:
+            List of available operations with their IDs (operation_id,
+            machine_id, job_id).
+        job_shop_graph:
+            The graph that the IDs refer to. Use the current graph of the
+            environment (``env.job_shop_graph``) if the actions come from its
+            observations. These IDs change when nodes are removed, so they
+            cannot be compared with the ones of the instance. Use ``None`` if
+            the IDs are the ones of the instance.
 
     Returns:
         A dictionary mapping each tuple
         (operation_id, machine_id, job_id) in the available actions to a binary
-        indicator (1 if optimal, 0 otherwise).
+        indicator (1 if optimal, 0 otherwise). Padding rows are not optimal.
     """
     optimal_actions = {}
     optimal_ops = optimal_ops_observer.optimal_available
     optimal_ops_ids = [
         (op.operation_id, op.machine_id, op.job_id) for op in optimal_ops
     ]
-    for operation_id, machine_id, job_id in available_operations_with_ids:
-        is_optimal = (operation_id, machine_id, job_id) in optimal_ops_ids
-        optimal_actions[(operation_id, machine_id, job_id)] = int(is_optimal)
+    for action in available_operations_with_ids:
+        operation_id, machine_id, job_id = (int(id_) for id_ in action)
+        instance_ids = (operation_id, machine_id, job_id)
+        if job_shop_graph is not None and operation_id != -1:
+            operation, instance_machine_id = get_operation_and_machine_id(
+                job_shop_graph, operation_id, machine_id
+            )
+            instance_ids = (
+                operation.operation_id,
+                instance_machine_id,
+                operation.job_id,
+            )
+        optimal_actions[(operation_id, machine_id, job_id)] = int(
+            instance_ids in optimal_ops_ids
+        )
     return optimal_actions
 
 

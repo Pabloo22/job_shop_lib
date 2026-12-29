@@ -46,8 +46,12 @@ JobShopLib's design is intended to be modular and easy-to-use:
     from job_shop_lib.benchmarking import load_benchmark_instance
     from job_shop_lib.generation import GeneralInstanceGenerator
     from job_shop_lib.constraint_programming import ORToolsSolver
-    from job_shop_lib.visualization import plot_gantt_chart, create_gif, plot_gantt_chart_wrapper
-    from job_shop_lib.dispatching import DispatchingRuleSolver
+    from job_shop_lib.visualization.gantt import (
+        create_gantt_chart_gif,
+        get_partial_gantt_chart_plotter,
+        plot_gantt_chart,
+    )
+    from job_shop_lib.dispatching.rules import DispatchingRuleSolver
 
     # Create your own instance manually,
     job_1 = [Operation(machines=0, duration=1), Operation(1, 1), Operation(2, 7)]
@@ -76,10 +80,10 @@ JobShopLib's design is intended to be modular and easy-to-use:
     # or visualize how the solution is built step by step using a dispatching rule.
     mwkr_solver = DispatchingRuleSolver("most_work_remaining")
     plt.style.use("ggplot")
-    plot_function = plot_gantt_chart_wrapper(
+    plot_function = get_partial_gantt_chart_plotter(
         title="Solution with Most Work Remaining Rule"
     )
-    create_gif(  # Creates the gif above
+    create_gantt_chart_gif(  # Creates the gif above
         gif_path="ft06_optimized.gif",
         instance=ft06,
         solver=mwkr_solver,
@@ -105,6 +109,7 @@ Contents
     :maxdepth: 1
 
     install
+    upgrading_to_v2
     tutorial
     examples
     api

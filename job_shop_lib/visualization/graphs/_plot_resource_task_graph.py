@@ -58,7 +58,8 @@ def plot_resource_task_graph(
             A dictionary with the position of each node in the graph. The keys
             are the node ids, and the values are tuples with the x and y
             coordinates. If ``None``, the :func:`three_columns_layout` function
-            is used. The default is ``None``.
+            is used. The default is ``None``. Create the layout again if nodes
+            have been removed from the graph, because node ids may change.
         node_size:
             The size of the nodes. The default is 1000.
         alpha:
@@ -94,7 +95,7 @@ def plot_resource_task_graph(
     fig.suptitle(title)
 
     # Create the networkx graph
-    graph = job_shop_graph.graph
+    graph = job_shop_graph.get_networkx_graph()
     nodes = job_shop_graph.non_removed_nodes()
 
     # Create the layout if it was not provided
@@ -104,19 +105,17 @@ def plot_resource_task_graph(
     # Define colors and shapes
     color_map = plt.get_cmap(machine_color_map_name)
     machine_colors = {
-        machine.machine_id: color_map(i)
-        for i, machine in enumerate(
-            job_shop_graph.nodes_by_type[NodeType.MACHINE]
-        )
+        machine_id: color_map(machine_id)
+        for machine_id in range(job_shop_graph.instance.num_machines)
     }
     node_color_map = (
         color_nodes_by_machine(machine_colors, default_node_color)
         if node_color_map is None
         else node_color_map
     )
-    node_colors = [
-        node_color_map(node) for node in job_shop_graph.nodes
-    ]  # We need to get the color of all nodes to avoid an index error
+    node_colors = {
+        node.node_id: node_color_map(node) for node in job_shop_graph.nodes
+    }  # We need to get the color of all nodes to avoid an index error
     if node_shapes is None:
         node_shapes = {
             "machine": "s",
