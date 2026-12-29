@@ -1,5 +1,6 @@
 import random
 
+import matplotlib
 import pytest
 
 from job_shop_lib import (
@@ -29,6 +30,9 @@ from job_shop_lib.benchmarking import (
     load_benchmark_instance,
     load_all_benchmark_instances,
 )
+
+# Do not open windows. It fails in machines without a display.
+matplotlib.use("Agg")
 
 
 @pytest.fixture(name="job_shop_instance")
