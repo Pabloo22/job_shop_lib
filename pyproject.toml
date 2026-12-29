@@ -15,7 +15,7 @@ matplotlib = "^3"
 pyarrow = ">=15,<21"  # An optional pandas' dependency that will be required in the future
 networkx = "^3"
 imageio = {extras = ["ffmpeg"], version = "^2.34.1"}
-pygraphviz = {version = "^1.12", optional = true}
+pygraphviz = {version = ">=1.12,<3.0", optional = true}
 numpy = ">=1.26.4,<3.0.0"
 gymnasium = "^1.0.0"
 simanneal = "^0.5.0"
