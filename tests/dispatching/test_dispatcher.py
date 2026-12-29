@@ -367,6 +367,42 @@ def test_resume_partial_schedule():
     assert partial.makespan() == 10
 
 
+def test_resume_with_filter_and_start_time_calculator():
+    instance = JobShopInstance(
+        jobs=[[Operation(0, 2), Operation(1, 3)], [Operation(1, 4)]]
+    )
+    partial = Schedule(instance)
+    partial.add(ScheduledOperation(instance.jobs[0][0], 1, 0))
+
+    dispatcher = Dispatcher.from_schedule(
+        partial,
+        ready_operations_filter=lambda _, operations: operations[:1],
+        start_time_calculator=lambda dispatcher, operation, machine_id: (
+            no_setup_time_calculator(dispatcher, operation, machine_id) + 10
+        ),
+    )
+
+    assert dispatcher.schedule == partial
+    assert dispatcher.available_operations() == [instance.jobs[0][1]]
+    dispatcher.dispatch(instance.jobs[0][1])
+    assert dispatcher.schedule.schedule[1][0].start_time == 13
+
+
+def test_reset_after_resume_clears_the_schedule():
+    instance = JobShopInstance(jobs=[[Operation(0, 2), Operation(1, 3)]])
+    partial = Schedule(instance)
+    partial.add(ScheduledOperation(instance.jobs[0][0], 1, 0))
+
+    dispatcher = Dispatcher.from_schedule(partial)
+    observer = HistoryObserver(dispatcher)
+    assert observer.history == []
+
+    dispatcher.reset()
+    assert dispatcher.schedule.num_scheduled_operations == 0
+    assert dispatcher.job_next_operation_index == [0]
+    assert partial.num_scheduled_operations == 1
+
+
 @pytest.mark.parametrize("first, second", [(None, 6), (1, 6), (2, 4)])
 def test_resume_rejects_invalid_job_prefix(first, second):
     instance = JobShopInstance(
