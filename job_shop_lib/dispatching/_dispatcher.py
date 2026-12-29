@@ -275,6 +275,59 @@ class Dispatcher:
         self._job_next_available_time = [0] * self.instance.num_jobs
         self._cache: dict[str, Any] = {}
 
+    @classmethod
+    def from_schedule(cls, schedule: Schedule) -> Dispatcher:
+        """Resumes dispatching from an existing, possibly partial schedule.
+
+        The dispatcher works on a copy of the machine sequences. Existing
+        machine assignments, start times and idle periods are preserved.
+
+        Args:
+            schedule:
+                The schedule to continue. Each job must contain a prefix of
+                its operations in precedence order.
+
+        Returns:
+            A dispatcher ready to schedule the remaining operations.
+
+        Raises:
+            ValidationError:
+                If the schedule skips or repeats operations, or violates
+                precedence constraints or release dates.
+        """
+        dispatcher = cls(schedule.instance)
+        dispatcher.schedule = schedule.copy()
+        scheduled = dispatcher.schedule.operation_to_scheduled_operation
+
+        # Machine order need not agree with job order. Walk each job up to
+        # its first unscheduled operation, keeping the original start times.
+        for job_id, job in enumerate(schedule.instance.jobs):
+            for operation in job:
+                if operation not in scheduled:
+                    break
+                item = scheduled[operation]
+                if item.start_time < max(
+                    dispatcher._job_next_available_time[job_id],
+                    operation.release_date,
+                ):
+                    raise ValidationError(
+                        f"Operation {operation} starts too early."
+                    )
+                dispatcher._job_next_operation_index[job_id] += 1
+                dispatcher._job_next_available_time[job_id] = item.end_time
+
+        if sum(dispatcher.job_next_operation_index) != (
+            dispatcher.schedule.num_scheduled_operations
+        ):
+            raise ValidationError("Missing or repeated job operation.")
+
+        for machine_id, operations in enumerate(dispatcher.schedule.schedule):
+            if operations:
+                dispatcher._machine_next_available_time[machine_id] = (
+                    operations[-1].end_time
+                )
+        return dispatcher
+
     def __str__(self) -> str:
         return f"{self.__class__.__name__}({self.instance})"
 
