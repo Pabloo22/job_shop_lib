@@ -276,16 +276,37 @@ class Dispatcher:
         self._cache: dict[str, Any] = {}
 
     @classmethod
-    def from_schedule(cls, schedule: Schedule) -> Dispatcher:
+    def from_schedule(
+        cls,
+        schedule: Schedule,
+        ready_operations_filter: (
+            Callable[[Dispatcher, list[Operation]], list[Operation]] | None
+        ) = None,
+        start_time_calculator: StartTimeCalculator = (
+            no_setup_time_calculator
+        ),
+    ) -> Dispatcher:
         """Resumes dispatching from an existing, possibly partial schedule.
 
         The dispatcher works on a copy of the machine sequences. Existing
         machine assignments, start times and idle periods are preserved.
 
+        .. note::
+            - :meth:`reset` clears the whole schedule. It does not go back to
+              the schedule given here.
+            - Observers are not notified of the operations that were already
+              scheduled. For example, the history of a
+              :class:`~job_shop_lib.dispatching.HistoryObserver` starts empty.
+
         Args:
             schedule:
                 The schedule to continue. Each job must contain a prefix of
                 its operations in precedence order.
+            ready_operations_filter:
+                Same as in the constructor.
+            start_time_calculator:
+                Same as in the constructor. It is only used for the remaining
+                operations.
 
         Returns:
             A dispatcher ready to schedule the remaining operations.
@@ -295,7 +316,11 @@ class Dispatcher:
                 If the schedule skips or repeats operations, or violates
                 precedence constraints or release dates.
         """
-        dispatcher = cls(schedule.instance)
+        dispatcher = cls(
+            schedule.instance,
+            ready_operations_filter=ready_operations_filter,
+            start_time_calculator=start_time_calculator,
+        )
         dispatcher.schedule = schedule.copy()
         scheduled = dispatcher.schedule.operation_to_scheduled_operation
 
