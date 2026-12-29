@@ -20,7 +20,8 @@ class DurationObserver(FeatureObserver):
         - if the operation has been completed, it is the last duration of the
           operation that has been computed. The duration must be set to 0
           manually if needed. We do not update the duration of completed
-          operations to save computation time.
+          operations to save computation time. If the operation was already
+          completed when the observer was created, it is its full duration.
 
     The duration of a machine or job is the sum of the durations of the
     unscheduled operations that belong to the machine or job.
@@ -65,20 +66,28 @@ class DurationObserver(FeatureObserver):
             ~np.isnan(operation_durations)
         ].reshape(-1, 1)
         self.features[FeatureType.OPERATIONS] = operation_durations
+        self._update_ongoing_operation_durations()
 
     def _initialize_machine_durations(self):
         machine_durations = self.dispatcher.instance.machine_loads
         for machine_id, machine_load in enumerate(machine_durations):
             self.features[FeatureType.MACHINES][machine_id, 0] = machine_load
+        for scheduled_operation in self.dispatcher.scheduled_operations():
+            self._update_machine_durations(scheduled_operation)
 
     def _initialize_job_durations(self):
         job_durations = self.dispatcher.instance.job_durations
         for job_id, job_duration in enumerate(job_durations):
             self.features[FeatureType.JOBS][job_id, 0] = job_duration
+        for scheduled_operation in self.dispatcher.scheduled_operations():
+            self._update_job_durations(scheduled_operation)
 
     def _update_operation_durations(
         self, unused_scheduled_operation: ScheduledOperation
     ):
+        self._update_ongoing_operation_durations()
+
+    def _update_ongoing_operation_durations(self):
         for scheduled_operation in self.dispatcher.ongoing_operations():
             operation_id = scheduled_operation.operation.operation_id
             self.features[FeatureType.OPERATIONS][operation_id, 0] = (

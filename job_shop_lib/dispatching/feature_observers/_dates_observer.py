@@ -88,7 +88,8 @@ class DatesObserver(FeatureObserver):
         This method sets up the features for the operations based on the
         attributes to observe. It creates a numpy array with the shape
         (num_operations, num_attributes) and fills it with the corresponding
-        values from the job shop instance. Note that the matrix may contain
+        values from the job shop instance, relative to the current time of the
+        dispatcher. Note that the matrix may contain
         ``np.nan`` values for operations that do not have deadlines or
         due dates.
 
@@ -116,7 +117,9 @@ class DatesObserver(FeatureObserver):
             matrix = getattr(self.dispatcher.instance, f"{attr}s_matrix_array")
             values = np.array(matrix).flatten()
             valid_values = values[valid_operations_mask]
-            self.features[FeatureType.OPERATIONS][:, col_idx] = valid_values
+            self.features[FeatureType.OPERATIONS][:, col_idx] = (
+                valid_values - self._previous_current_time
+            )
 
     def update(self, scheduled_operation: ScheduledOperation):
         """Updates the features based on the scheduled operation.

@@ -78,17 +78,9 @@ class EarliestStartTimeObserver(FeatureObserver):
         feature_types: list[FeatureType] | FeatureType | None = None,
     ):
 
-        # Earliest start times initialization
-        # -------------------------------
-        squared_duration_matrix = dispatcher.instance.duration_matrix_array
-        self.earliest_start_times: NDArray[np.float32] = np.hstack(
-            (
-                np.zeros((squared_duration_matrix.shape[0], 1), dtype=float),
-                np.cumsum(squared_duration_matrix[:, :-1], axis=1),
-            )
+        self.earliest_start_times: NDArray[np.float32] = (
+            self._compute_earliest_start_times(dispatcher)
         )
-        self.earliest_start_times[np.isnan(squared_duration_matrix)] = np.nan
-        # -------------------------------
 
         # Cache:
         operations_by_machine = dispatcher.instance.operations_by_machine
@@ -116,6 +108,51 @@ class EarliestStartTimeObserver(FeatureObserver):
         super().__init__(
             dispatcher, feature_types=feature_types, subscribe=subscribe
         )
+
+    @staticmethod
+    def _compute_earliest_start_times(
+        dispatcher: Dispatcher,
+    ) -> NDArray[np.float32]:
+        """Computes the earliest start times from the current state of the
+        dispatcher, which may already have scheduled operations.
+
+        Scheduled operations use their actual start time.
+        """
+        earliest_start_times = np.full_like(
+            dispatcher.instance.duration_matrix_array, np.nan, dtype=float
+        )
+        for scheduled_op in dispatcher.scheduled_operations():
+            earliest_start_times[
+                scheduled_op.job_id, scheduled_op.position_in_job
+            ] = scheduled_op.start_time
+
+        machine_available_times = dispatcher.machine_next_available_time
+        for job_id, job in enumerate(dispatcher.instance.jobs):
+            next_index = dispatcher.job_next_operation_index[job_id]
+            start_time = dispatcher.job_next_available_time[job_id]
+            for operation in job[next_index:]:
+                start_time = max(
+                    start_time,
+                    min(
+                        machine_available_times[m] for m in operation.machines
+                    ),
+                )
+                # Same criterion as `update`: the release date is considered
+                # once the previous operation of the job has been scheduled.
+                if 0 < next_index == operation.position_in_job:
+                    start_time = max(start_time, operation.release_date)
+                earliest_start_times[job_id, operation.position_in_job] = (
+                    start_time
+                )
+                start_time += operation.duration
+        return earliest_start_times
+
+    def reset(self):
+        """Recomputes the earliest start times and the features."""
+        self.earliest_start_times = self._compute_earliest_start_times(
+            self.dispatcher
+        )
+        super().reset()
 
     def update(self, scheduled_operation: ScheduledOperation):
         """Recomputes the earliest start times and calls the
