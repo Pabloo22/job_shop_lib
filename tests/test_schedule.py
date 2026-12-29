@@ -44,6 +44,67 @@ def test_schedule_is_complete_false(job_shop_instance: JobShopInstance):
     assert not schedule.is_complete()
 
 
+def test_is_valid_partial_flexible_schedule():
+    """A later machine can run the first operation in a job."""
+    first = Operation([0, 1], 3, release_date=2, due_date=3)
+    second = Operation(0, 2, deadline=7)
+    instance = JobShopInstance(jobs=[[first, second]])
+    schedule = Schedule(instance)
+    assert schedule.is_valid()
+
+    schedule.add(ScheduledOperation(first, start_time=2, machine_id=1))
+    assert schedule.is_valid()
+    assert not schedule.is_complete()
+
+    schedule.add(ScheduledOperation(second, start_time=5, machine_id=0))
+    assert schedule.is_valid()
+    assert schedule.is_complete()
+
+
+@pytest.mark.parametrize("start, finish", [(-1, 5), (1, 5), (2, 4), (2, 6)])
+def test_is_valid_checks_times_and_precedence(start: int, finish: int):
+    """Check releases, overlapping job operations and hard deadlines."""
+    first = Operation(0, 3, release_date=2)
+    second = Operation(1, 2, deadline=7)
+    schedule = Schedule(JobShopInstance(jobs=[[first, second]]))
+    schedule.add(ScheduledOperation(first, start_time=start, machine_id=0))
+    schedule.add(ScheduledOperation(second, start_time=finish, machine_id=1))
+    assert schedule.is_complete()
+    assert not schedule.is_valid()
+
+
+def test_is_valid_rejects_negative_duration():
+    """A machine operation cannot end before its start."""
+    operation = Operation(0, -2)
+    schedule = Schedule(JobShopInstance(jobs=[[operation]]))
+    schedule.add(ScheduledOperation(operation, start_time=1, machine_id=0))
+    assert not schedule.is_valid()
+
+
+def test_is_valid_checks_missing_and_repeated_operations():
+    """A correct operation count alone does not make a feasible schedule."""
+    first, second = Operation(0, 1), Operation(1, 2)
+    schedule = Schedule(JobShopInstance(jobs=[[first, second]]))
+    schedule.add(ScheduledOperation(second, start_time=3, machine_id=1))
+    assert not schedule.is_valid()
+
+    schedule.reset()
+    schedule.add(ScheduledOperation(first, start_time=0, machine_id=0))
+    schedule.add(ScheduledOperation(first, start_time=1, machine_id=0))
+    assert not schedule.is_valid()
+
+
+def test_is_valid_checks_current_machine_sequences():
+    """Detect overlaps even after a caller edits the public schedule."""
+    first, other = Operation(0, 2), Operation(0, 2)
+    schedule = Schedule(JobShopInstance(jobs=[[first], [other]]))
+    schedule.add(ScheduledOperation(first, start_time=0, machine_id=0))
+    schedule.add(ScheduledOperation(other, start_time=2, machine_id=0))
+    assert schedule.is_valid()
+    schedule.schedule[0][1].start_time = 1
+    assert not schedule.is_valid()
+
+
 def test_check_start_time_raises_error(job_shop_instance: JobShopInstance):
     schedule = Schedule(instance=job_shop_instance)
     valid_op = ScheduledOperation(

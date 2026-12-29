@@ -26,6 +26,7 @@ class Schedule:
 
         makespan
         is_complete
+        is_valid
         add
         reset
 
@@ -264,6 +265,49 @@ class Schedule:
     def is_complete(self) -> bool:
         """Returns ``True`` if all operations have been scheduled."""
         return self.num_scheduled_operations == self.instance.num_operations
+
+    def is_valid(self) -> bool:
+        """Return whether the current full or partial schedule is feasible.
+
+        Scheduled operations must form a prefix of each job, respect
+        precedence, release dates and hard deadlines, and run at most once
+        on eligible, non-overlapping machines. Due dates are soft targets.
+        Use :meth:`is_complete` separately to check for unfinished jobs.
+        """
+        if len(self.schedule) != self.instance.num_machines:
+            return False
+        try:
+            self.check_schedule(self.schedule)
+        except ValidationError:
+            return False
+
+        # Inspect the current machine lists, which can be edited directly.
+        scheduled = {}
+        for machine_schedule in self.schedule:
+            for item in machine_schedule:
+                op = item.operation
+                if op in scheduled or item.machine_id not in op.machines:
+                    return False
+                if op.duration < 0:
+                    return False
+                if item.start_time < max(0, op.release_date):
+                    return False
+                if op.deadline is not None and item.end_time > op.deadline:
+                    return False
+                scheduled[op] = item
+
+        for job in self.instance.jobs:
+            previous_end = 0
+            for operation in job:
+                current = scheduled.pop(operation, None)
+                if current is None:
+                    break
+                if current.start_time < previous_end:
+                    return False
+                previous_end = current.end_time
+
+        # Remaining entries skipped a predecessor or belong to another job.
+        return not scheduled
 
     def add(self, scheduled_operation: ScheduledOperation):
         """Adds a new :class:`ScheduledOperation` to the schedule.
