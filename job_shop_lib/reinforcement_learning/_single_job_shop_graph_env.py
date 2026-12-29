@@ -535,8 +535,8 @@ class SingleJobShopGraphEnv(gym.Env):
 
         Each row has the form (operation_id, machine_id, job_id). These are the
         local ids of the nodes in the current graph. If the graph does not have
-        machine nodes, the id of the machine in the instance is used. If it
-        does not have job nodes, the job id is -1. The array is never padded.
+        machine or job nodes, the id of the machine or job in the instance is
+        used. The array is never padded.
         """
         graph = self.job_shop_graph
         has_machine_nodes = has_node_type(graph, NodeType.MACHINE)
@@ -544,9 +544,9 @@ class SingleJobShopGraphEnv(gym.Env):
         actions: list[tuple[int, int, int]] = []
         for operation in self.dispatcher.available_operations():
             operation_node = graph.get_operation_node(operation.operation_id)
-            job_id = -1
+            job_id = operation.job_id
             if has_job_nodes:
-                job_id = graph.get_job_node(operation.job_id).node_id[1]
+                job_id = graph.get_job_node(job_id).node_id[1]
             for machine_id in operation.machines:
                 if has_machine_nodes:
                     machine_id = graph.get_machine_node(machine_id).node_id[1]

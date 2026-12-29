@@ -84,7 +84,9 @@ while not done:
     obs, reward, done, truncated, info = env.step((operation_id, machine_id))
 ```
 
-If the graph does not have machine nodes, as the disjunctive graph, `machine_id` is the id of the machine in the instance. If it does not have job nodes, `job_id` is -1.
+If the graph does not have machine nodes, as the disjunctive graph, `machine_id` is the id of the machine in the instance. If it does not have job nodes, `job_id` is the id of the job in the instance.
+
+With or without job nodes, `job_id` is the row of the job in `obs["node_features_dict"]["job"]`.
 
 ### Observations are grouped by type
 

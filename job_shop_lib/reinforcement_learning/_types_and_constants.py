@@ -91,7 +91,7 @@ class ObservationDict(_ObservationDictRequired, _ObservationDictOptional):
             local_job_node_id).
             If the graph does not have machine nodes, the second element is the
             id of the machine in the instance. If it does not have job nodes,
-            the third one is -1.
+            the third one is the id of the job in the instance.
     Optional fields:
         node_features_dict: A dictionary mapping node type names to their
             corresponding feature matrices. The i-th row contains the features

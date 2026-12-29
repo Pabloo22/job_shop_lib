@@ -10,7 +10,10 @@ from job_shop_lib.dispatching import (
     DispatcherObserverConfig,
     OptimalOperationsObserver,
 )
-from job_shop_lib.dispatching.feature_observers import FeatureObserverType
+from job_shop_lib.dispatching.feature_observers import (
+    FeatureObserverType,
+    FeatureType,
+)
 from job_shop_lib.exceptions import ValidationError
 from job_shop_lib.generation import GeneralInstanceGenerator
 from job_shop_lib.graphs import (
@@ -104,6 +107,39 @@ def test_every_listed_action_can_be_taken(
             obs, _, done, *_ = env.step((action[0], action[1]))
             last = env.dispatcher.schedule.schedule[expected_action[1]][-1]
             assert last.operation.operation_id == expected_action[0]
+
+
+@pytest.mark.parametrize("builder", GRAPH_BUILDERS)
+@pytest.mark.parametrize("use_padding", [True, False])
+def test_actions_contain_the_row_of_the_job_features(
+    builder, use_padding, instance, seeded_rng
+):
+    """It must be possible to know the job, even without job nodes."""
+    env = SingleJobShopGraphEnv(
+        builder(instance), FEATURES, use_padding=use_padding
+    )
+    has_job_nodes = bool(env.job_shop_graph.nodes_by_type[NodeType.JOB])
+    obs, _ = env.reset()
+    done = False
+    while not done:
+        actions = _valid_actions(obs)
+        all_features = env.composite_observer.features[FeatureType.JOBS]
+        for action in actions:
+            operation_id, _ = _instance_action(env, action)
+            (operation,) = [
+                operation
+                for operation in env.dispatcher.available_operations()
+                if operation.operation_id == operation_id
+            ]
+            assert action[2] >= 0
+            if not has_job_nodes:
+                assert action[2] == operation.job_id
+            np.testing.assert_array_equal(
+                obs["node_features_dict"]["job"][action[2]],
+                all_features[operation.job_id],
+            )
+        action = seeded_rng.choice(list(actions))
+        obs, _, done, *_ = env.step((action[0], action[1]))
 
 
 @pytest.mark.parametrize("builder", GRAPH_BUILDERS)
