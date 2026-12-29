@@ -49,8 +49,12 @@ from job_shop_lib import JobShopInstance, Operation
 from job_shop_lib.benchmarking import load_benchmark_instance
 from job_shop_lib.generation import GeneralInstanceGenerator
 from job_shop_lib.constraint_programming import ORToolsSolver
-from job_shop_lib.visualization import plot_gantt_chart, create_gif, plot_gantt_chart_wrapper
-from job_shop_lib.dispatching import DispatchingRuleSolver
+from job_shop_lib.visualization.gantt import (
+    create_gantt_chart_gif,
+    get_partial_gantt_chart_plotter,
+    plot_gantt_chart,
+)
+from job_shop_lib.dispatching.rules import DispatchingRuleSolver
 
 # Create your own instance manually,
 job_1 = [Operation(machines=0, duration=1), Operation(1, 1), Operation(2, 7)]
@@ -79,10 +83,10 @@ plt.show()
 # or visualize how the solution is built step by step using a dispatching rule.
 mwkr_solver = DispatchingRuleSolver("most_work_remaining")
 plt.style.use("ggplot")
-plot_function = plot_gantt_chart_wrapper(
+plot_function = get_partial_gantt_chart_plotter(
     title="Solution with Most Work Remaining Rule"
 )
-create_gif(  # Creates the gif above
+create_gantt_chart_gif(  # Creates the gif above
     gif_path="ft06_optimized.gif",
     instance=ft06,
     solver=mwkr_solver,
@@ -196,7 +200,7 @@ Every solver is a `Callable` that receives a `JobShopInstance` and returns a `Sc
 import matplotlib.pyplot as plt
 
 from job_shop_lib.constraint_programming import ORToolsSolver
-from job_shop_lib.visualization import plot_gantt_chart
+from job_shop_lib.visualization.gantt import plot_gantt_chart
 
 solver = ORToolsSolver(max_time_in_seconds=10)
 ft06_schedule = solver(ft06)
@@ -211,28 +215,31 @@ plt.show()
 A dispatching rule is a heuristic guideline used to prioritize and sequence jobs on various machines. Supported dispatching rules are (although you can also create your own):
 
 ```python
-class DispatchingRule(str, Enum):
+class DispatchingRuleType(str, Enum):
     SHORTEST_PROCESSING_TIME = "shortest_processing_time"
     LARGEST_PROCESSING_TIME = "largest_processing_time"
     FIRST_COME_FIRST_SERVED = "first_come_first_served"
     MOST_WORK_REMAINING = "most_work_remaining"
-    MOST_OPERATION_REMAINING = "most_operation_remaining"
+    MOST_OPERATIONS_REMAINING = "most_operations_remaining"
     RANDOM = "random"
 ```
 
 We can visualize the solution with a `DispatchingRuleSolver` as a gif:
 
 ```python
-from job_shop_lib.visualization import create_gif, plot_gantt_chart_wrapper
-from job_shop_lib.dispatching import DispatchingRuleSolver, DispatchingRule
+from job_shop_lib.visualization.gantt import (
+    create_gantt_chart_gif,
+    get_partial_gantt_chart_plotter,
+)
+from job_shop_lib.dispatching.rules import DispatchingRuleSolver
 
 plt.style.use("ggplot")
 
 mwkr_solver = DispatchingRuleSolver("most_work_remaining")
-plot_function = plot_gantt_chart_wrapper(
+plot_function = get_partial_gantt_chart_plotter(
     title="Solution with Most Work Remaining Rule"
 )
-create_gif(
+create_gantt_chart_gif(
     gif_path="ft06_optimized.gif",
     instance=ft06,
     solver=mwkr_solver,
@@ -256,7 +263,7 @@ One of the main purposes of this library is to provide an easy way to encode ins
 ####  Disjunctive Graph
 
 ```python
-from job_shop_lib.visualization import plot_disjunctive_graph
+from job_shop_lib.visualization.graphs import plot_disjunctive_graph
 
 fig = plot_disjunctive_graph(
     instance,
@@ -293,7 +300,7 @@ from job_shop_lib.graphs import (
     build_resource_task_graph_with_jobs,
     build_resource_task_graph,
 )
-from job_shop_lib.visualization import plot_resource_task_graph
+from job_shop_lib.visualization.graphs import plot_resource_task_graph
 
 resource_task_graph = build_resource_task_graph(instance)
 
@@ -321,8 +328,12 @@ The library generalizes this graph by allowing the addition of job nodes and a g
 The `SingleJobShopGraphEnv` allows to learn from a single job shop instance, while the `MultiJobShopGraphEnv` generates a new instance at each reset. For an in-depth explanation of the environments see chapter 7 of my [Bachelor's thesis](https://www.arxiv.org/abs/2506.13781).
 
 ```python
+import random
+
 from IPython.display import clear_output
 
+from job_shop_lib.benchmarking import load_benchmark_instance
+from job_shop_lib.graphs import build_disjunctive_graph
 from job_shop_lib.reinforcement_learning import (
     # MakespanReward,
     SingleJobShopGraphEnv,
@@ -358,17 +369,10 @@ env = SingleJobShopGraphEnv(
 
 
 def random_action(observation: ObservationDict) -> tuple[int, int]:
-    ready_jobs = []
-    for job_id, is_ready in enumerate(
-        observation[ObservationSpaceKey.JOBS.value].ravel()
-    ):
-        if is_ready == 1.0:
-            ready_jobs.append(job_id)
-
-    job_id = random.choice(ready_jobs)
-    machine_id = -1  # We can use -1 if each operation can only be scheduled
-    # on one machine.
-    return (job_id, machine_id)
+    # Each row has the form (operation_id, machine_id, job_id)
+    actions = observation[ObservationSpaceKey.ACTION_MASK.value]
+    operation_id, machine_id, _ = random.choice(list(actions))
+    return (int(operation_id), int(machine_id))
 
 
 done = False
