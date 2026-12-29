@@ -336,8 +336,9 @@ class JobShopGraph:
         ``(source_node_type, relation, destination_node_type)``. The relation
         is ``"to"`` unless a different one is provided via the ``type`` key.
 
-        Two nodes can be connected by several edges if they have different
-        types. Adding an edge that already exists only updates its attributes.
+        Two nodes can be connected by several edges, as long as each edge has a
+        different type. Adding an edge that already exists only updates its
+        attributes.
 
         Args:
             u_of_edge:

@@ -15,3 +15,4 @@ Examples
     examples/11-UnscheduledOperationsObserver
     examples/12-ReadyOperationsFilter
     examples/13-DisjunctiveGraphUpdater
+    examples/14-Batching-Observations

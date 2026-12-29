@@ -53,7 +53,7 @@ The `type` of an edge is always a tuple in v2. For example, a disjunctive edge h
 - A removed node does not have a `node_id`. Reading it raises an `UninitializedAttributeError`.
 - `add_edge` and `is_removed` only accept `Node` objects, not ids.
 - Adding two nodes for the same operation, machine, or job raises a `ValidationError`.
-- Two nodes can be connected by several edges if they have different types.
+- Two nodes can be connected by several edges, as long as each edge has a different type.
 - `graph.edge_index_dict` returns the edges of each type as arrays, ready to be used by a graph neural network.
 
 ## Reinforcement learning environments
@@ -113,6 +113,8 @@ features = obs["node_features_dict"]["operation"]
 mask = obs["node_mask_dict"]["operation"]
 features_without_padding = features[mask]
 ```
+
+You do not need padding to run a graph neural network on several observations at once. See [this example](examples/14-Batching-Observations.ipynb).
 
 ### `get_optimal_actions` needs the graph
 
