@@ -1,3 +1,4 @@
+import copy
 from collections import defaultdict
 import pytest
 import networkx as nx
@@ -407,6 +408,67 @@ def test_edge_types_of_disjunctive_graph(
         ("source", "CONJUNCTIVE", "operation"),
         ("operation", "CONJUNCTIVE", "sink"),
     }
+    assert set(graph.edge_index_dict) == graph.edge_types
+
+
+@pytest.mark.parametrize(
+    "node_id", [0, 3, ("operation", 99), ("machine", 0), ("unknown", 0)]
+)
+def test_removing_an_unknown_node_raises_error(
+    example_job_shop_instance: JobShopInstance, node_id
+):
+    """Integer ids were valid in v1. They must not be ignored silently."""
+    graph = build_disjunctive_graph(example_job_shop_instance)
+    num_nodes = len(graph.nodes)
+    with pytest.raises(ValidationError):
+        graph.remove_node(node_id)
+    assert len(graph.nodes) == num_nodes
+    _assert_is_consistent(graph)
+
+
+def test_remove_edge_with_nodes_from_another_graph(
+    example_job_shop_instance: JobShopInstance,
+):
+    """The ids of nodes from a copy may refer to different nodes."""
+    original_graph = build_disjunctive_graph(example_job_shop_instance)
+    old_nodes = [original_graph.get_operation_node(i) for i in range(3)]
+    graph = copy.deepcopy(original_graph)
+    graph.remove_node(graph.get_operation_node(0).node_id)
+    num_edges = graph.num_edges
+
+    with pytest.raises(ValidationError):
+        graph.remove_edge(
+            old_nodes[1], old_nodes[2], type=EdgeType.CONJUNCTIVE
+        )
+    assert graph.num_edges == num_edges
+    _assert_is_consistent(graph)
+    assert graph.get_networkx_graph().number_of_nodes() == len(graph.nodes)
+
+    # The edges of removed nodes do not exist, so there is nothing to do
+    graph.remove_edge(old_nodes[0], old_nodes[1], type=EdgeType.CONJUNCTIVE)
+    assert graph.num_edges == num_edges
+
+    nodes = [graph.get_operation_node(i) for i in range(3)]
+    graph.remove_edge(nodes[1], nodes[2], type=EdgeType.CONJUNCTIVE)
+    assert graph.num_edges == num_edges - 1
+    _assert_is_consistent(graph)
+
+
+def test_reading_attributes_does_not_change_the_graph(
+    example_job_shop_instance: JobShopInstance,
+):
+    graph = build_disjunctive_graph(example_job_shop_instance)
+    node = graph.nodes[0]
+    unknown_edge_type = ("operation", "to", "machine")
+    for dictionary, unknown_key in (
+        (graph.removed_nodes, "machine"),
+        (graph.instance_id_map, "machine"),
+        (graph.adjacency_in[node], unknown_edge_type),
+        (graph.adjacency_out[node], unknown_edge_type),
+    ):
+        with pytest.raises(KeyError):
+            _ = dictionary[unknown_key]  # type: ignore[index]
+        assert unknown_key not in dictionary
     assert set(graph.edge_index_dict) == graph.edge_types
 
 

@@ -104,12 +104,10 @@ class JobShopGraph:
         self._nodes_by_job: list[list[Node]] = [
             [] for _ in range(instance.num_jobs)
         ]
-        self.removed_nodes: dict[str, list[bool]] = collections.defaultdict(
-            list
-        )
-        self.instance_id_map: dict[str, dict[int, Node]] = (
-            collections.defaultdict(dict)
-        )
+        # These public attributes are not `defaultdict`s because reading a
+        # missing key would add it, and thus change the graph.
+        self.removed_nodes: dict[str, list[bool]] = {}
+        self.instance_id_map: dict[str, dict[int, Node]] = {}
         self.adjacency_in: dict[
             Node,
             dict[tuple[str, str, str], list[Node]],
@@ -240,10 +238,10 @@ class JobShopGraph:
         else:
             # These nodes do not represent an element of the instance. They
             # are numbered in the order in which they are added.
-            node.instance_id = len(self.removed_nodes[node_type_name])
+            node.instance_id = len(self.removed_nodes.get(node_type_name, []))
             num_instance_ids = node.instance_id + 1
 
-        same_instance_id = self.instance_id_map[node_type_name].get(
+        same_instance_id = self.instance_id_map.get(node_type_name, {}).get(
             node.instance_id
         )
         if same_instance_id is not None and self._is_in_graph(
@@ -266,13 +264,15 @@ class JobShopGraph:
             for machine_id in node.operation.machines:
                 self._nodes_by_machine[machine_id].append(node)
 
-        self.instance_id_map[node_type_name][node.instance_id] = node
-        removed = self.removed_nodes[node_type_name]
+        self.instance_id_map.setdefault(node_type_name, {})[
+            node.instance_id
+        ] = node
+        removed = self.removed_nodes.setdefault(node_type_name, [])
         removed.extend([False] * (num_instance_ids - len(removed)))
         removed[node.instance_id] = False
 
-        self.adjacency_in[node] = collections.defaultdict(list)
-        self.adjacency_out[node] = collections.defaultdict(list)
+        self.adjacency_in[node] = {}
+        self.adjacency_out[node] = {}
 
     def _is_in_graph(self, node: Node) -> bool:
         """Returns whether this exact node object is currently in the graph.
@@ -370,8 +370,12 @@ class JobShopGraph:
 
         self._edge_attributes[edge] = attr
         self.edge_types.add(edge_type)
-        self.adjacency_in[v_of_edge][edge_type].append(u_of_edge)
-        self.adjacency_out[u_of_edge][edge_type].append(v_of_edge)
+        self.adjacency_in[v_of_edge].setdefault(edge_type, []).append(
+            u_of_edge
+        )
+        self.adjacency_out[u_of_edge].setdefault(edge_type, []).append(
+            v_of_edge
+        )
 
     def has_edge(self, u_of_edge: Node, v_of_edge: Node, **attr) -> bool:
         r"""Returns whether there is an edge between the given nodes.
@@ -398,11 +402,17 @@ class JobShopGraph:
 
         Args:
             node_id:
-                The id of the node to remove. If there is no node with this id,
-                nothing is done.
+                The id of the node to remove.
+
+        Raises:
+            ValidationError: If there is no node with this id in the graph.
         """
         if node_id not in self._nodes_map:
-            return
+            raise ValidationError(
+                f"There is no node with id {node_id!r} in the graph. Node ids "
+                "are tuples with the form (node_type_name, local_id), such as "
+                "('operation', 3)."
+            )
         node = self._nodes_map[node_id]
         node_type_name, local_id = node.node_id
 
@@ -469,10 +479,16 @@ class JobShopGraph:
                 :meth:`add_edge`.
 
         Raises:
-            ValidationError: If the edge is not in the graph.
+            ValidationError:
+                If the edge or any of its nodes are not in the graph. Nodes
+                from a copy of the graph are not in this graph.
         """
         if self.is_removed(u_of_edge) or self.is_removed(v_of_edge):
             return
+        if not (self._is_in_graph(u_of_edge) and self._is_in_graph(v_of_edge)):
+            raise ValidationError(
+                "`u_of_edge` and `v_of_edge` must be in the graph."
+            )
 
         edge_type = self._get_edge_type(u_of_edge, v_of_edge, attr.get("type"))
         edge = (edge_type, u_of_edge.instance_id, v_of_edge.instance_id)
@@ -567,7 +583,7 @@ class JobShopGraph:
             The node with the given id.
         """
 
-        nodes = self.instance_id_map[node_type.name.lower()]
+        nodes = self.instance_id_map.get(node_type.name.lower(), {})
         if node_id in nodes:
             return nodes[node_id]
 

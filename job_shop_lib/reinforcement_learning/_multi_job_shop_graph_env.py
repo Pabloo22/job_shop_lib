@@ -323,8 +323,8 @@ class MultiJobShopGraphEnv(gym.Env):
             - Whether the environment is done.
             - Whether the episode was truncated (always False).
             - A dictionary with additional information. The dictionary
-              contains the key "feature_names", the names of the features in
-              the observation.
+              contains the key "feature_names", which maps each node type in
+              ``node_features_dict`` to the names of its features.
         """
         obs, reward, done, truncated, info = (
             self.single_job_shop_graph_env.step(action)

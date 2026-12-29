@@ -379,6 +379,50 @@ def test_mask_with_instances_of_different_sizes(seeded_rng):
         assert not any(mask.any() for mask in obs["node_mask_dict"].values())
 
 
+@pytest.mark.parametrize("node_type", ["machine", "job"])
+def test_reading_removed_nodes_does_not_break_the_env(
+    node_type, ft06_instance
+):
+    """The disjunctive graph does not have machine or job nodes."""
+    env = SingleJobShopGraphEnv(
+        build_disjunctive_graph(ft06_instance), FEATURES
+    )
+    obs, _ = env.reset()
+    with pytest.raises(KeyError):
+        _ = env.job_shop_graph.removed_nodes[node_type]
+
+    operation_id, machine_id, _ = _valid_actions(obs)[0]
+    env.step((int(operation_id), int(machine_id)))
+    assert env.dispatcher.schedule.num_scheduled_operations == 1
+
+
+@pytest.mark.parametrize("use_padding", [True, False])
+@pytest.mark.parametrize("builder", GRAPH_BUILDERS)
+def test_feature_names_match_the_observation(
+    builder, use_padding, ft06_instance
+):
+    env = SingleJobShopGraphEnv(
+        builder(ft06_instance), FEATURES, use_padding=use_padding
+    )
+    obs, info = env.reset()
+    operation_id, machine_id, _ = _valid_actions(obs)[0]
+    next_obs, *_, next_info = env.step((int(operation_id), int(machine_id)))
+
+    for observation, names in (
+        (obs, info["feature_names"]),
+        (next_obs, next_info["feature_names"]),
+    ):
+        assert set(names) == set(observation["node_features_dict"])
+        for node_type, features in observation["node_features_dict"].items():
+            assert names[node_type] == ["Duration", "IsReady"]
+            assert features.shape[1] == len(names[node_type])
+
+    # Changing the names must not affect the environment
+    info["feature_names"]["job"].clear()
+    _, info = env.reset()
+    assert info["feature_names"]["job"] == ["Duration", "IsReady"]
+
+
 def test_vectorized_env_with_padding(ft06_instance):
     def create_env() -> SingleJobShopGraphEnv:
         return SingleJobShopGraphEnv(

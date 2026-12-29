@@ -352,12 +352,13 @@ class SingleJobShopGraphEnv(gym.Env):
 
             - The observation of the environment.
             - A dictionary with additional information. It contains the key
-              "feature_names", the names of the features in the observation.
+              "feature_names", which maps each node type in
+              ``node_features_dict`` to the names of its features.
         """
         super().reset(seed=seed, options=options)
         self.dispatcher.reset()
         obs = self.get_observation()
-        return obs, {"feature_names": self.composite_observer.column_names}
+        return obs, {"feature_names": self._get_feature_names()}
 
     def step(
         self, action: tuple[int, int]
@@ -383,8 +384,8 @@ class SingleJobShopGraphEnv(gym.Env):
             - Whether the environment is done.
             - Whether the episode was truncated (always False).
             - A dictionary with additional information. The dictionary
-              contains the following keys: "feature_names", the names of the
-              features in the observation.
+              contains the key "feature_names", which maps each node type in
+              ``node_features_dict`` to the names of its features.
         """
         operation, machine_id = get_operation_and_machine_id(
             self.job_shop_graph, *action
@@ -395,10 +396,21 @@ class SingleJobShopGraphEnv(gym.Env):
         reward = self.reward_function.last_reward
         done = self.dispatcher.schedule.is_complete()
         truncated = False
-        info: dict[str, Any] = {
-            "feature_names": self.composite_observer.column_names
-        }
+        info: dict[str, Any] = {"feature_names": self._get_feature_names()}
         return obs, reward, done, truncated, info
+
+    def _get_feature_names(self) -> dict[str, list[str]]:
+        """Returns the names of the features of each node type.
+
+        It has the same keys as the ``node_features_dict`` of the observation.
+        """
+        column_names = self.composite_observer.column_names
+        return {
+            _FEATURE_TYPE_TO_NODE_TYPE[feature_type].name.lower(): list(
+                column_names[feature_type]
+            )
+            for feature_type in self.composite_observer.features
+        }
 
     def get_observation(self) -> ObservationDict:
         """Returns the current observation of the environment."""

@@ -51,6 +51,7 @@ The `type` of an edge is always a tuple in v2. For example, a disjunctive edge h
 - `graph.nodes`, `graph.nodes_by_type`, `graph.nodes_by_machine`, and `graph.nodes_by_job` no longer contain removed nodes.
 - `graph.removed_nodes` is a dictionary with a list of booleans per node type. For example, `graph.removed_nodes["operation"][3]` is `True` if operation 3 has been removed.
 - A removed node does not have a `node_id`. Reading it raises an `UninitializedAttributeError`.
+- `remove_node` raises a `ValidationError` if there is no node with the given id. This includes the integer ids of v1.
 - `add_edge` and `is_removed` only accept `Node` objects, not ids.
 - Adding two nodes for the same operation, machine, or job raises a `ValidationError`.
 - Two nodes can be connected by several edges, as long as each edge has a different type.
@@ -93,6 +94,7 @@ If the graph does not have machine nodes, as the disjunctive graph, `machine_id`
 | `obs["jobs"]` | `obs["node_features_dict"]["job"]` |
 | `info["available_operations_with_ids"]` | `obs["available_operations_with_ids"]` |
 | `obs["removed_nodes"]` | Removed nodes are not included in the observation |
+| `info["feature_names"]["operations"]` | `info["feature_names"]["operation"]` |
 
 The members of `ObservationSpaceKey` have changed accordingly.
 
