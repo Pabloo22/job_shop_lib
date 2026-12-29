@@ -52,6 +52,15 @@ class Node:
         print(graph[node])  # "some value"
         print(graph[("source", 0)])  # "some value"
 
+    .. warning::
+
+        Do not keep dictionaries or sets of nodes after removing a node from
+        the graph. The ids of other nodes of the same type may change, and
+        Python cannot find a key if its hash has changed. Looking up a node
+        from a copy of the graph could even return the value of a different
+        node. Create the dictionary again, or use a key that never changes,
+        such as ``(node.node_type, node.instance_id)``.
+
     Args:
         node_type:
             The type of the node. See :class:`NodeType` for the available

@@ -58,7 +58,8 @@ def plot_resource_task_graph(
             A dictionary with the position of each node in the graph. The keys
             are the node ids, and the values are tuples with the x and y
             coordinates. If ``None``, the :func:`three_columns_layout` function
-            is used. The default is ``None``.
+            is used. The default is ``None``. Create the layout again if nodes
+            have been removed from the graph, because node ids may change.
         node_size:
             The size of the nodes. The default is 1000.
         alpha:

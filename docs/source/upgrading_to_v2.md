@@ -34,6 +34,8 @@ assert node.node_id == ("operation", 0)  # It has changed
 assert node.instance_id == 1  # It never changes
 ```
 
+The same applies to dictionaries and sets that use nodes as keys, such as the `layout` of `plot_resource_task_graph`. Nodes are identified by their `node_id`, so **these dictionaries stop working when a node is removed**. Create them again, or use `(node.node_type, node.instance_id)` as the key.
+
 ### The networkx graph is created on demand
 
 | v1 | v2 |
@@ -48,12 +50,12 @@ The `type` of an edge is always a tuple in v2. For example, a disjunctive edge h
 
 ### Other changes
 
-- `graph.nodes`, `graph.nodes_by_type`, `graph.nodes_by_machine`, and `graph.nodes_by_job` no longer contain removed nodes.
+- `graph.nodes`, `graph.nodes_by_type`, `graph.nodes_by_machine`, and `graph.nodes_by_job` no longer contain removed nodes. They return copies, so you can remove nodes while iterating over them.
 - `graph.removed_nodes` is a dictionary with a list of booleans per node type. For example, `graph.removed_nodes["operation"][3]` is `True` if operation 3 has been removed.
 - A removed node does not have a `node_id`. Reading it raises an `UninitializedAttributeError`.
 - `remove_node` raises a `ValidationError` if there is no node with the given id. This includes the integer ids of v1.
 - `add_edge` and `is_removed` only accept `Node` objects, not ids.
-- Adding two nodes for the same operation, machine, or job raises a `ValidationError`.
+- Adding two nodes for the same operation, machine, or job raises a `ValidationError`. The same happens if the operation, machine, or job is not in the instance.
 - Two nodes can be connected by several edges, as long as each edge has a different type.
 - `graph.edge_index_dict` returns the edges of each type as arrays, ready to be used by a graph neural network.
 
@@ -115,6 +117,8 @@ features = obs["node_features_dict"]["operation"]
 mask = obs["node_mask_dict"]["operation"]
 features_without_padding = features[mask]
 ```
+
+`env.use_padding` cannot be changed after creating the environment.
 
 You do not need padding to run a graph neural network on several observations at once. See [this example](examples/14-Batching-Observations.ipynb).
 
