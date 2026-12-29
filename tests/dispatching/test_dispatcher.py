@@ -1,6 +1,11 @@
 import pytest
 
-from job_shop_lib import JobShopInstance, Operation
+from job_shop_lib import (
+    JobShopInstance,
+    Operation,
+    Schedule,
+    ScheduledOperation,
+)
 from job_shop_lib.dispatching import (
     Dispatcher,
     HistoryObserver,
@@ -321,6 +326,59 @@ def test_singleton_observer_error_message(
 
     with pytest.raises(ValidationError, match="_is_singleton"):
         HistoryObserver(dispatcher)
+
+
+def test_resume_empty_and_complete_schedule():
+    instance = JobShopInstance(jobs=[[Operation(0, 2)]])
+    dispatcher = Dispatcher.from_schedule(Schedule(instance))
+    operation = instance.jobs[0][0]
+    dispatcher.dispatch(operation)
+    resumed = Dispatcher.from_schedule(dispatcher.schedule)
+    assert resumed.schedule.is_complete()
+    assert resumed.available_operations() == []
+    assert resumed.machine_next_available_time == [2]
+    dispatcher.schedule.add(ScheduledOperation(operation, 3, 0))
+    with pytest.raises(ValidationError):
+        Dispatcher.from_schedule(dispatcher.schedule)
+
+
+def test_resume_partial_schedule():
+    instance = JobShopInstance(
+        jobs=[
+            [Operation(1, 2), Operation([0, 1], 3), Operation(1, 1)],
+            [Operation(0, 4)],
+        ]
+    )
+    job, other = instance.jobs
+    partial = Schedule(instance)
+    partial.add(ScheduledOperation(job[0], start_time=2, machine_id=1))
+    partial.add(ScheduledOperation(job[1], start_time=7, machine_id=0))
+
+    dispatcher = Dispatcher.from_schedule(partial)
+    assert dispatcher.schedule == partial
+    assert dispatcher.job_next_operation_index == [2, 0]
+    assert dispatcher.job_next_available_time == [10, 0]
+    assert dispatcher.machine_next_available_time == [10, 4]
+    dispatcher.dispatch(other[0])
+    dispatcher.dispatch(job[2])
+    assert dispatcher.schedule.is_complete()
+    assert dispatcher.schedule.makespan() == 14
+    assert partial.num_scheduled_operations == 2
+    assert partial.makespan() == 10
+
+
+@pytest.mark.parametrize("first, second", [(None, 6), (1, 6), (2, 4)])
+def test_resume_rejects_invalid_job_prefix(first, second):
+    instance = JobShopInstance(
+        jobs=[[Operation(0, 3, release_date=2), Operation(1, 1)]]
+    )
+    job = instance.jobs[0]
+    partial = Schedule(instance)
+    if first is not None:
+        partial.add(ScheduledOperation(job[0], first, 0))
+    partial.add(ScheduledOperation(job[1], second, 1))
+    with pytest.raises(ValidationError):
+        Dispatcher.from_schedule(partial)
 
 
 if __name__ == "__main__":
