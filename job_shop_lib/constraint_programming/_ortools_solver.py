@@ -180,11 +180,18 @@ class ORToolsSolver(BaseSolver):
             self.solver.parameters.max_time_in_seconds = (
                 self.max_time_in_seconds
             )
+        # Once all operations have been released, even processing the
+        # remaining work serially takes at most the total duration.
+        if arrival_times is None:
+            releases = (op.release_date for job in instance.jobs for op in job)
+        else:
+            releases = (time for row in arrival_times for time in row)
+        horizon = instance.total_duration + max(releases, default=0)
         self._create_variables(
-            instance, arrival_times=arrival_times, deadlines=deadlines
+            instance, horizon, arrival_times=arrival_times, deadlines=deadlines
         )
         self._add_constraints(instance)
-        self._set_objective(instance)
+        self._set_objective(horizon)
 
     def _create_schedule(
         self, instance: JobShopInstance, metadata: dict[str, Any]
@@ -215,6 +222,7 @@ class ORToolsSolver(BaseSolver):
     def _create_variables(
         self,
         instance: JobShopInstance,
+        horizon: int,
         arrival_times: Sequence[Sequence[int]] | None = None,
         deadlines: Sequence[Sequence[int]] | None = None,
     ):
@@ -223,7 +231,7 @@ class ORToolsSolver(BaseSolver):
             for operation in job:
                 lower_bound = operation.release_date
                 upper_bound = (
-                    instance.total_duration
+                    horizon
                     if operation.deadline is None
                     else operation.deadline
                 )
@@ -264,12 +272,10 @@ class ORToolsSolver(BaseSolver):
         self._add_job_constraints(instance)
         self._add_machine_constraints(instance)
 
-    def _set_objective(self, instance: JobShopInstance):
+    def _set_objective(self, horizon: int):
         """The objective is to minimize the makespan, which is the total
         duration of the schedule."""
-        self._makespan = self.model.NewIntVar(
-            0, instance.total_duration, "makespan"
-        )
+        self._makespan = self.model.NewIntVar(0, horizon, "makespan")
         end_times = [end for _, end in self._operations_start.values()]
         self.model.AddMaxEquality(self._makespan, end_times)
         self.model.Minimize(self._makespan)

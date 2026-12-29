@@ -22,10 +22,14 @@ class PositionInJobObserver(FeatureObserver):
     _supported_feature_types = [FeatureType.OPERATIONS]
 
     def initialize_features(self):
+        next_operation_index = self.dispatcher.job_next_operation_index
         for operation in self.dispatcher.unscheduled_operations():
             self.features[FeatureType.OPERATIONS][
                 operation.operation_id, 0
-            ] = operation.position_in_job
+            ] = (
+                operation.position_in_job
+                - next_operation_index[operation.job_id]
+            )
 
     def update(self, scheduled_operation: ScheduledOperation):
         job = self.dispatcher.instance.jobs[scheduled_operation.job_id]
