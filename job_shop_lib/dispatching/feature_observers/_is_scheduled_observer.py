@@ -22,12 +22,24 @@ class IsScheduledObserver(FeatureObserver):
     :meth:`FeatureType.MACHINES` and :meth:`FeatureType.JOBS` feature matrices.
     """
 
+    def initialize_features(self):
+        """Computes the features from the current state of the dispatcher,
+        which may already have scheduled operations."""
+        if FeatureType.OPERATIONS in self.features:
+            for scheduled_op in self.dispatcher.scheduled_operations():
+                self.features[FeatureType.OPERATIONS][
+                    scheduled_op.operation.operation_id, 0
+                ] = 1.0
+        self._update_ongoing_operation_counts()
+
     def update(self, scheduled_operation: ScheduledOperation):
         if FeatureType.OPERATIONS in self.features:
             self.features[FeatureType.OPERATIONS][
                 scheduled_operation.operation.operation_id, 0
             ] = 1.0
+        self._update_ongoing_operation_counts()
 
+    def _update_ongoing_operation_counts(self):
         ongoing_operations = self.dispatcher.ongoing_operations()
         self.set_features_to_zero(exclude=FeatureType.OPERATIONS)
         for scheduled_op in ongoing_operations:
