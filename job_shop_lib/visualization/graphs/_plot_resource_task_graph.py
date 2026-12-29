@@ -104,10 +104,8 @@ def plot_resource_task_graph(
     # Define colors and shapes
     color_map = plt.get_cmap(machine_color_map_name)
     machine_colors = {
-        machine.machine_id: color_map(i)
-        for i, machine in enumerate(
-            job_shop_graph.nodes_by_type[NodeType.MACHINE]
-        )
+        machine_id: color_map(machine_id)
+        for machine_id in range(job_shop_graph.instance.num_machines)
     }
     node_color_map = (
         color_nodes_by_machine(machine_colors, default_node_color)

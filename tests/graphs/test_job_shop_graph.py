@@ -3,14 +3,21 @@ import pytest
 import networkx as nx
 
 from job_shop_lib import JobShopInstance
+from job_shop_lib.exceptions import (
+    UninitializedAttributeError,
+    ValidationError,
+)
 from job_shop_lib.graphs import (
+    EdgeType,
     JobShopGraph,
+    Node,
     NodeType,
     add_conjunctive_edges,
     add_disjunctive_edges,
     add_source_sink_edges,
     add_source_sink_nodes,
     build_complete_resource_task_graph,
+    build_disjunctive_graph,
 )
 
 
@@ -149,23 +156,13 @@ def test_remove_node(example_job_shop_instance):
 
     # Verify the nodes are no longer in the graph's node set
     for node in nodes_to_remove:
-        if node.node_id in graph.nodes_map:
-            assert (
-                graph.nodes_map[node.node_id].operation.operation_id
-                != node.operation.operation_id
-            )
+        assert node not in graph.nodes
+        with pytest.raises(UninitializedAttributeError):
+            _ = node.node_id
 
     # Verify the `removed_nodes` attribute is updated correctly via the API
     for node in nodes_to_remove:
         assert graph.is_removed(node)
-
-    with pytest.raises(nx.NetworkXError):
-        # Seeing all edges of removed nodes just returns an empty list, not an error
-        # So we try to access an edge that should not exist
-        last_removed_node_id = nodes_to_remove[-1]
-        graph.get_networkx_graph().remove_edge(
-            last_removed_node_id, ("SOURCE", 0)
-        )
 
     # This part of the test remains valid as it uses the is_removed() helper
     graph.remove_isolated_nodes()
@@ -209,6 +206,208 @@ def test_get_operation_node(example_job_shop_instance: JobShopInstance):
             assert (
                 operation_node.operation.operation_id == operation.operation_id
             )
+
+
+def _assert_is_consistent(graph: JobShopGraph):
+    """Checks that all the data structures describe the same graph."""
+    assert set(graph.adjacency_in) == set(graph.nodes)
+    assert set(graph.adjacency_out) == set(graph.nodes)
+    assert graph.nodes_map == {node.node_id: node for node in graph.nodes}
+    for nodes in graph.nodes_by_type.values():
+        assert [node.node_id[1] for node in nodes] == list(range(len(nodes)))
+    assert not any(graph.is_removed(node) for node in graph.nodes)
+
+    outgoing = {
+        (edge_type, u.node_id, v.node_id)
+        for u, edges in graph.adjacency_out.items()
+        for edge_type, neighbors in edges.items()
+        for v in neighbors
+    }
+    incoming = {
+        (edge_type, u.node_id, v.node_id)
+        for v, edges in graph.adjacency_in.items()
+        for edge_type, neighbors in edges.items()
+        for u in neighbors
+    }
+    assert outgoing == incoming
+    assert len(outgoing) == graph.num_edges
+    assert graph.num_edges == sum(
+        edges.shape[1] for edges in graph.edge_index_dict.values()
+    )
+
+
+def test_remove_node_keeps_graph_consistent(
+    example_job_shop_instance: JobShopInstance, seeded_rng
+):
+    for builder in (
+        build_disjunctive_graph,
+        build_complete_resource_task_graph,
+    ):
+        graph = builder(example_job_shop_instance)
+        _assert_is_consistent(graph)
+        while graph.nodes:
+            node = seeded_rng.choice(graph.nodes)
+            graph.remove_node(node.node_id)
+            assert graph.is_removed(node)
+            _assert_is_consistent(graph)
+        assert graph.num_edges == 0
+
+
+def test_removed_node_cannot_be_mistaken_for_another(
+    example_job_shop_instance: JobShopInstance,
+):
+    graph = JobShopGraph(example_job_shop_instance)
+    node, next_node, other = graph.nodes[:3]
+    graph.remove_node(node.node_id)
+
+    assert next_node.node_id == ("operation", 0)
+    assert node != next_node
+    with pytest.raises(UninitializedAttributeError):
+        graph.remove_node(node.node_id)
+    with pytest.raises(ValidationError):
+        graph.add_edge(node, other)
+    assert not graph.is_removed(next_node)
+
+
+def test_removal_is_tracked_per_node(
+    example_job_shop_instance: JobShopInstance,
+):
+    graph = JobShopGraph(example_job_shop_instance)
+    nodes = [Node(NodeType.GLOBAL) for _ in range(3)]
+    for node in nodes:
+        graph.add_node(node)
+    graph.remove_node(nodes[1].node_id)
+
+    assert [graph.is_removed(node) for node in nodes] == [False, True, False]
+    assert nodes[2] in graph.non_removed_nodes()
+
+    # The identifiers of removed nodes must not be reused
+    new_node = Node(NodeType.GLOBAL)
+    graph.add_node(new_node)
+    assert not graph.is_removed(new_node)
+    assert graph.is_removed(nodes[1])
+
+
+def test_edges_can_be_added_after_removing_a_node(
+    example_job_shop_instance: JobShopInstance,
+):
+    graph = JobShopGraph(example_job_shop_instance)
+    graph.remove_node(("operation", 0))
+    add_conjunctive_edges(graph)
+    # One edge less than 3 jobs * 2 edges
+    assert graph.num_edges == 5
+    _assert_is_consistent(graph)
+
+    graph = JobShopGraph(example_job_shop_instance)
+    graph.remove_node(("operation", 0))
+    graph.remove_isolated_nodes()
+    assert not graph.nodes
+
+
+def test_adding_a_node_twice_raises_error(
+    example_job_shop_instance: JobShopInstance,
+):
+    graph = JobShopGraph(example_job_shop_instance)
+    node = graph.nodes[0]
+    with pytest.raises(ValidationError):
+        graph.add_node(node)
+    with pytest.raises(ValidationError):
+        graph.add_node(Node(NodeType.OPERATION, operation=node.operation))
+
+    # It is allowed if the first one has been removed
+    graph.remove_node(node.node_id)
+    graph.add_node(node)
+    assert not graph.is_removed(node)
+
+
+def test_edges_are_not_duplicated(
+    flexible_job_shop_instance2x2: JobShopInstance,
+):
+    """Operations that share more than one machine must be connected once."""
+    graph = JobShopGraph(flexible_job_shop_instance2x2)
+    add_disjunctive_edges(graph)
+    assert graph.num_edges == 4 * 3
+    _assert_is_consistent(graph)
+
+    node1, node2 = graph.nodes[:2]
+    graph.remove_edge(node1, node2, type=EdgeType.DISJUNCTIVE)
+    assert not graph.has_edge(node1, node2, type=EdgeType.DISJUNCTIVE)
+    assert graph.has_edge(node2, node1, type=EdgeType.DISJUNCTIVE)
+    _assert_is_consistent(graph)
+    with pytest.raises(ValidationError):
+        graph.remove_edge(node1, node2, type=EdgeType.DISJUNCTIVE)
+
+
+def test_edge_attributes(example_job_shop_instance: JobShopInstance):
+    graph = JobShopGraph(example_job_shop_instance)
+    node1, node2, node3 = graph.nodes[:3]
+    graph.add_edge(node1, node2, weight=5)
+    graph.add_edge(node2, node3, weight=6)
+    graph.add_edge(node2, node3, color="red")
+
+    expected_type = ("operation", "to", "operation")
+    nx_graph = graph.get_networkx_graph()
+    assert nx_graph.edges[node1.node_id, node2.node_id] == {
+        "type": expected_type,
+        "weight": 5,
+    }
+
+    # Attributes must follow the nodes when their ids change
+    graph.remove_node(node1.node_id)
+    nx_graph = graph.get_networkx_graph()
+    assert list(nx_graph.edges(data=True)) == [
+        (
+            ("operation", 0),
+            ("operation", 1),
+            {"type": expected_type, "weight": 6, "color": "red"},
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    "edge_type, expected_relation",
+    [
+        (None, "to"),
+        (EdgeType.CONJUNCTIVE, "CONJUNCTIVE"),
+        ("precedes", "precedes"),
+        (("operation", "precedes", "operation"), "precedes"),
+    ],
+)
+def test_edge_type(
+    example_job_shop_instance: JobShopInstance, edge_type, expected_relation
+):
+    graph = JobShopGraph(example_job_shop_instance)
+    node1, node2 = graph.nodes[:2]
+    graph.add_edge(node1, node2, type=edge_type)
+    expected_type = ("operation", expected_relation, "operation")
+    assert graph.edge_types == {expected_type}
+    assert graph.edge_index_dict[expected_type].tolist() == [[0], [1]]
+
+    graph.remove_edge(node1, node2, type=edge_type)
+    assert graph.num_edges == 0
+    assert graph.edge_index_dict[expected_type].shape == (2, 0)
+
+
+@pytest.mark.parametrize("edge_type", [1, ("machine", "to", "operation")])
+def test_invalid_edge_type(
+    example_job_shop_instance: JobShopInstance, edge_type
+):
+    graph = JobShopGraph(example_job_shop_instance)
+    with pytest.raises(ValidationError):
+        graph.add_edge(*graph.nodes[:2], type=edge_type)
+
+
+def test_edge_types_of_disjunctive_graph(
+    example_job_shop_instance: JobShopInstance,
+):
+    graph = build_disjunctive_graph(example_job_shop_instance)
+    assert graph.edge_types == {
+        ("operation", "DISJUNCTIVE", "operation"),
+        ("operation", "CONJUNCTIVE", "operation"),
+        ("source", "CONJUNCTIVE", "operation"),
+        ("operation", "CONJUNCTIVE", "sink"),
+    }
+    assert set(graph.edge_index_dict) == graph.edge_types
 
 
 if __name__ == "__main__":

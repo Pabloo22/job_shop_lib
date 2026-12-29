@@ -1,6 +1,8 @@
+import matplotlib.pyplot as plt
 import pytest
 
 from job_shop_lib.graphs import (
+    NodeType,
     build_resource_task_graph,
     build_resource_task_graph_with_jobs,
     build_complete_resource_task_graph,
@@ -34,18 +36,14 @@ def test_plot_resource_task_graph_with_jobs(example_job_shop_instance):
     return fig
 
 
-@pytest.mark.mpl_image_compare(
-    **KWARGS_MPL_IMAGE_COMPARE
-)
+@pytest.mark.mpl_image_compare(**KWARGS_MPL_IMAGE_COMPARE)
 def test_plot_complete_resource_task_graph(example_job_shop_instance):
     graph = build_complete_resource_task_graph(example_job_shop_instance)
     fig = plot_resource_task_graph(graph)
     return fig
 
 
-@pytest.mark.mpl_image_compare(
-    **KWARGS_MPL_IMAGE_COMPARE
-)
+@pytest.mark.mpl_image_compare(**KWARGS_MPL_IMAGE_COMPARE)
 def test_plot_resource_task_graph_custom_title_legend(
     example_job_shop_instance,
 ):
@@ -60,9 +58,7 @@ def test_plot_resource_task_graph_custom_title_legend(
     return fig
 
 
-@pytest.mark.mpl_image_compare(
-    **KWARGS_MPL_IMAGE_COMPARE
-)
+@pytest.mark.mpl_image_compare(**KWARGS_MPL_IMAGE_COMPARE)
 def test_plot_resource_task_graph_with_jobs_doble_arrow(
     example_job_shop_instance,
 ):
@@ -158,6 +154,34 @@ def test_plot_complete_resource_task_graph_custom_edge_params(
         ),
     )
     return fig
+
+
+def test_machine_colors_do_not_change_when_nodes_are_removed(
+    example_job_shop_instance, monkeypatch
+):
+    graph = build_resource_task_graph(example_job_shop_instance)
+    drawn_colors: dict[tuple[str, int], tuple[float, ...]] = {}
+
+    def save_colors(_, __, nodelist, node_color, **___):
+        drawn_colors.update(zip(nodelist, node_color))
+
+    monkeypatch.setattr("networkx.draw_networkx_nodes", save_colors)
+
+    def get_colors() -> dict[int, tuple[float, ...]]:
+        drawn_colors.clear()
+        plt.close(plot_resource_task_graph(graph))
+        return {
+            node.machine_id: drawn_colors[node.node_id]
+            for node in graph.nodes_by_type[NodeType.MACHINE]
+        }
+
+    initial_colors = get_colors()
+    for node in list(graph.nodes_by_machine[0]):
+        graph.remove_node(node.node_id)
+    graph.remove_node(graph.get_machine_node(0).node_id)
+
+    del initial_colors[0]
+    assert get_colors() == initial_colors
 
 
 if __name__ == "__main__":

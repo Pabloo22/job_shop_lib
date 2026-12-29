@@ -1,6 +1,7 @@
-"""Home of the `ResidualGraphUpdater` class."""
+"""Home of the `DisjunctiveGraphUpdater` class."""
 
 from job_shop_lib import ScheduledOperation
+from job_shop_lib.graphs import EdgeType, Node
 from job_shop_lib.graphs.graph_updaters import (
     ResidualGraphUpdater,
 )
@@ -67,32 +68,21 @@ class DisjunctiveGraphUpdater(ResidualGraphUpdater):
         scheduled_operation_node = self.job_shop_graph.get_operation_node(
             scheduled_operation.operation.operation_id
         )
-        if (
-            scheduled_operation_node.operation
-            is not scheduled_operation.operation
-        ):
+        # They are not the same object after a reset, because the graph is
+        # copied.
+        if scheduled_operation_node.operation != scheduled_operation.operation:
             raise ValidationError(
-                "Scheduled operation node does not match scheduled operation."
-                "Make sure that the operation nodes have been the first to be "
-                "added to the graph. This method assumes that the operation id"
-                " and node id are the same."
+                "Scheduled operation node does not match scheduled operation. "
+                "Make sure that the graph and the dispatcher have the same "
+                "instance."
             )
-        scheduled_operation_node_op_id = (
-            scheduled_operation_node.operation.operation_id
-        )
-        assert (
-            scheduled_operation_node_op_id
-            == scheduled_operation.operation.operation_id
-        )
         previous_id = previous_scheduled_operation.operation.operation_id
         previous_node = self.job_shop_graph.get_operation_node(previous_id)
         if self.job_shop_graph.is_removed(
             previous_node
         ) or self.job_shop_graph.is_removed(scheduled_operation_node):
             return
-        self.job_shop_graph.remove_edge(
-            scheduled_operation_node, previous_node
-        )
+        self._remove_disjunctive_edge(scheduled_operation_node, previous_node)
 
         # Now, remove all the disjunctive edges between the previous scheduled
         # operation and the other operations in the machine schedule
@@ -111,5 +101,18 @@ class DisjunctiveGraphUpdater(ResidualGraphUpdater):
             operation_node = self.job_shop_graph.get_operation_node(
                 operation.operation_id
             )
-            self.job_shop_graph.remove_edge(previous_node, operation_node)
-            self.job_shop_graph.remove_edge(operation_node, previous_node)
+            self._remove_disjunctive_edge(previous_node, operation_node)
+            self._remove_disjunctive_edge(operation_node, previous_node)
+
+    def _remove_disjunctive_edge(self, source: Node, destination: Node):
+        """Removes the disjunctive edge between the nodes if it exists.
+
+        The edge may have been removed already if both operations can be
+        processed by more than one common machine.
+        """
+        if self.job_shop_graph.has_edge(
+            source, destination, type=EdgeType.DISJUNCTIVE
+        ):
+            self.job_shop_graph.remove_edge(
+                source, destination, type=EdgeType.DISJUNCTIVE
+            )

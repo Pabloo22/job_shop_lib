@@ -1,6 +1,8 @@
 """Home of the `JobShopGraph` class."""
-from typing import DefaultDict
+
 import collections
+import enum
+from typing import Any
 
 import networkx as nx
 import numpy as np
@@ -11,6 +13,7 @@ from job_shop_lib.graphs import Node, NodeType
 
 
 NODE_ATTR = "node"
+DEFAULT_RELATION = "to"
 
 
 # pylint: disable=too-many-instance-attributes
@@ -18,7 +21,7 @@ class JobShopGraph:
     """Represents a :class:`JobShopInstance` as a heterogeneous directed graph.
 
     Internally, the graph is represented using adjacency lists
-    (``adjaceny_in`` and ``adjacency_out``) for efficient
+    (``adjacency_in`` and ``adjacency_out``) for efficient
     addition and removal of nodes and edges.
 
     The graph can be converted to a
@@ -52,43 +55,36 @@ class JobShopGraph:
         ),
         "_nodes_by_job": "List of lists mapping job ids to operation nodes.",
         "removed_nodes": (
-            "Dictionary mapping instance ids to a boolean indicating whether "
-            "a node has been removed."
-            "The keys are node types, and the values are lists mapping "
-            "instance ids to booleans. This allows for quick access "
-            "to removed nodes by their instance ids."
+            "Dictionary mapping each node type name to a list of booleans. "
+            "The element at index ``i`` indicates whether the node with "
+            "``instance_id=i`` has been removed."
         ),
         "instance_id_map": (
-            "Dictionary mapping instance ids to nodes for quick access."
-            "The keys are node types, and the values are dictionaries mapping "
-            "instance ids to nodes. This allows for quick access to "
-            "nodes by their operation, machine, or job ids."
+            "Dictionary mapping each node type name to a dictionary that maps "
+            "instance ids to nodes. It allows for quick access to nodes by "
+            "their operation, machine, or job ids. Removed nodes are kept."
         ),
         "adjacency_in": (
-            "Stores graph adjacency information of incoming edges,"
-            "mapping nodes to their neighbors based on edge types. The "
-            "keys are either edge types or tuples of (source_node_type, "
-            "'to', destination_node_type), and the values are lists of "
-            "nodes that are connected to the key node type or tuple."
-            "In case of conjunctive or disjunctive edges, these edge types"
-            "will replace the 'to' component of the type tuple"
+            "Dictionary mapping each node to its incoming edges. These are "
+            "stored as a dictionary that maps edge types to the list of "
+            "source nodes. See :attr:`edge_types`."
         ),
         "adjacency_out": (
-            "Stores graph adjacency information of outgoing edges,"
-            "mapping nodes to their neighbors based on edge types. The "
-            "keys are either edge types or tuples of (source_node_type, "
-            "'to', destination_node_type), and the values are lists of "
-            "nodes that are connected to the key node type or tuple."
-            "In case of conjunctive or disjunctive edges, these edge types"
-            "will replace the 'to' component of the type tuple"
+            "Dictionary mapping each node to its outgoing edges. These are "
+            "stored as a dictionary that maps edge types to the list of "
+            "destination nodes. See :attr:`edge_types`."
         ),
         "edge_types": (
-            "A set of all edge types present in the graph."
-            "Only includes tuples of "
-            "(source_node_type, 'to', destination_node_type),"
-            "processing conjunctive and disjunctive edges, "
-            "replacing the 'to' component of the type tuple"
-            "with the appropriate edge type"
+            "Set with the types of all the edges that have been added to the "
+            "graph. A type is kept even if all its edges are removed later. "
+            "Edge types are tuples with the form "
+            "``(source_node_type, relation, destination_node_type)``. The "
+            "relation is ``'to'`` by default, or the name of the "
+            ":class:`EdgeType` (e.g., ``'DISJUNCTIVE'``)."
+        ),
+        "_edge_attributes": (
+            "Dictionary mapping each edge to its additional attributes. Edges "
+            "are identified by their type and the instance ids of their nodes."
         ),
     }
 
@@ -108,9 +104,6 @@ class JobShopGraph:
         self._nodes_by_job: list[list[Node]] = [
             [] for _ in range(instance.num_jobs)
         ]
-        # Changed: _next_node_id is now removed
-        # self._next_node_id = collections.defaultdict(int)
-        # Changed: removed_nodes is now a dictionary of lists
         self.removed_nodes: dict[str, list[bool]] = collections.defaultdict(
             list
         )
@@ -126,15 +119,25 @@ class JobShopGraph:
             dict[tuple[str, str, str], list[Node]],
         ] = {}
 
+        self.edge_types: set[tuple[str, str, str]] = set()
+        self._edge_attributes: dict[
+            tuple[tuple[str, str, str], int, int], dict[str, Any]
+        ] = {}
+
         if add_operation_nodes:
             self.add_operation_nodes()
-        self.edge_types = set[tuple[str, str, str]]()
 
     def get_networkx_graph(self) -> nx.DiGraph:
         """Constructs and returns a ``networkx.DiGraph`` object on-demand.
 
         Each node is represented by their node ID, and all edges have a "type"
-        property in their data.
+        property in their data, along with any additional attribute passed to
+        :meth:`add_edge`.
+
+        Note:
+            A ``networkx.DiGraph`` can only hold one edge per pair of nodes. If
+            two nodes are connected by edges of different types, only the last
+            one is kept.
         """
         g = nx.DiGraph()
         # Add only the nodes that have not been removed
@@ -151,12 +154,15 @@ class JobShopGraph:
                         node.node_id,
                         neighbor.node_id,
                         type=edge_type,
+                        **self._edge_attributes[
+                            (edge_type, node.instance_id, neighbor.instance_id)
+                        ],
                     )
         return g
 
     @property
     def nodes(self) -> list[Node]:
-        """List of all nodes added to the graph."""
+        """List of the nodes in the graph. It does not include removed ones."""
         return self._nodes
 
     @property
@@ -182,11 +188,7 @@ class JobShopGraph:
     @property
     def num_edges(self) -> int:
         """Number of edges in the graph."""
-        return sum(
-            len(neighbors)
-            for edges_by_type in self.adjacency_out.values()
-            for neighbors in edges_by_type.values()
-        )
+        return len(self._edge_attributes)
 
     @property
     def num_job_nodes(self) -> int:
@@ -218,53 +220,109 @@ class JobShopGraph:
             several other class attributes. Thus, adding nodes to the graph
             should be done exclusively through this method to avoid
             inconsistencies.
+
+        Raises:
+            ValidationError:
+                If the node is already in the graph, or if there is already a
+                node representing the same operation, machine, or job.
         """
-        # Changed: Node ID generation logic
-        node_type_name = node_for_adding.node_type.name.lower()
-        local_id = len(self._nodes_by_type[node_for_adding.node_type])
-        new_id = (node_type_name, local_id)
+        node = node_for_adding
+        node_type_name = node.node_type.name.lower()
+        if self._is_in_graph(node):
+            raise ValidationError(f"{node} is already in the graph.")
 
-        node_for_adding.node_id = new_id
-        self._nodes_by_type[node_for_adding.node_type].append(node_for_adding)
-        self._nodes.append(node_for_adding)
-        self._nodes_map[new_id] = node_for_adding
-
-        if node_for_adding.node_type == NodeType.OPERATION:
-            operation = node_for_adding.operation
-            self._nodes_by_job[operation.job_id].append(node_for_adding)
-            for machine_id in operation.machines:
-                self._nodes_by_machine[machine_id].append(node_for_adding)
-            self.instance_id_map[NodeType.OPERATION.name.lower()][
-                operation.operation_id
-            ] = node_for_adding
-            if NodeType.OPERATION.name.lower() not in self.removed_nodes:
-                self.removed_nodes[NodeType.OPERATION.name.lower()] = [
-                    False
-                ] * self.instance.num_operations
-        elif node_for_adding.node_type == NodeType.MACHINE:
-            self.instance_id_map[NodeType.MACHINE.name.lower()][
-                node_for_adding.machine_id
-            ] = node_for_adding
-            if NodeType.MACHINE.name.lower() not in self.removed_nodes:
-                self.removed_nodes[NodeType.MACHINE.name.lower()] = [
-                    False
-                ] * self.instance.num_machines
-        elif node_for_adding.node_type == NodeType.JOB:
-            self.instance_id_map[NodeType.JOB.name.lower()][
-                node_for_adding.job_id
-            ] = node_for_adding
-            if NodeType.JOB.name.lower() not in self.removed_nodes:
-                self.removed_nodes[NodeType.JOB.name.lower()] = [
-                    False
-                ] * self.instance.num_jobs
+        if node.node_type == NodeType.OPERATION:
+            num_instance_ids = self.instance.num_operations
+        elif node.node_type == NodeType.MACHINE:
+            num_instance_ids = self.instance.num_machines
+        elif node.node_type == NodeType.JOB:
+            num_instance_ids = self.instance.num_jobs
         else:
-            # For other node types, we can use a default id of 0
-            self.instance_id_map[node_type_name][0] = node_for_adding
-            self.removed_nodes[node_type_name].append(False)
+            # These nodes do not represent an element of the instance. They
+            # are numbered in the order in which they are added.
+            node.instance_id = len(self.removed_nodes[node_type_name])
+            num_instance_ids = node.instance_id + 1
 
-        # Initialize adjacency lists for the new node
-        self.adjacency_in[node_for_adding] = collections.defaultdict(list)
-        self.adjacency_out[node_for_adding] = collections.defaultdict(list)
+        same_instance_id = self.instance_id_map[node_type_name].get(
+            node.instance_id
+        )
+        if same_instance_id is not None and self._is_in_graph(
+            same_instance_id
+        ):
+            raise ValidationError(
+                f"The graph already has a {node_type_name} node with id "
+                f"{node.instance_id}: {same_instance_id}."
+            )
+
+        node.node_id = (
+            node_type_name,
+            len(self._nodes_by_type[node.node_type]),
+        )
+        self._nodes_by_type[node.node_type].append(node)
+        self._nodes.append(node)
+        self._nodes_map[node.node_id] = node
+        if node.node_type == NodeType.OPERATION:
+            self._nodes_by_job[node.operation.job_id].append(node)
+            for machine_id in node.operation.machines:
+                self._nodes_by_machine[machine_id].append(node)
+
+        self.instance_id_map[node_type_name][node.instance_id] = node
+        removed = self.removed_nodes[node_type_name]
+        removed.extend([False] * (num_instance_ids - len(removed)))
+        removed[node.instance_id] = False
+
+        self.adjacency_in[node] = collections.defaultdict(list)
+        self.adjacency_out[node] = collections.defaultdict(list)
+
+    def _is_in_graph(self, node: Node) -> bool:
+        """Returns whether this exact node object is currently in the graph.
+
+        Comparing ids is not enough because they are reused when nodes are
+        removed.
+        """
+        # pylint: disable=protected-access
+        if node._node_id is None:
+            return False
+        return self._nodes_map.get(node._node_id) is node
+
+    @staticmethod
+    def _get_edge_type(
+        u_of_edge: Node, v_of_edge: Node, edge_type: Any
+    ) -> tuple[str, str, str]:
+        """Returns the edge type as a tuple of strings.
+
+        Args:
+            u_of_edge:
+                The source node of the edge.
+            v_of_edge:
+                The destination node of the edge.
+            edge_type:
+                The value of the ``type`` argument received by
+                :meth:`add_edge`, :meth:`remove_edge`, or :meth:`has_edge`.
+
+        Raises:
+            ValidationError: If ``edge_type`` is not valid.
+        """
+        source = u_of_edge.node_type.name.lower()
+        destination = v_of_edge.node_type.name.lower()
+        if edge_type is None:
+            return (source, DEFAULT_RELATION, destination)
+        if isinstance(edge_type, enum.Enum):
+            return (source, edge_type.name, destination)
+        if isinstance(edge_type, str):
+            return (source, edge_type, destination)
+        if (
+            isinstance(edge_type, tuple)
+            and len(edge_type) == 3
+            and isinstance(edge_type[1], str)
+            and (edge_type[0], edge_type[2]) == (source, destination)
+        ):
+            return edge_type
+        raise ValidationError(
+            "The edge type must be an `EdgeType`, the name of the relation, "
+            f"or a tuple with the form ('{source}', relation, "
+            f"'{destination}'). Got: {edge_type!r}."
+        )
 
     def add_edge(
         self,
@@ -274,157 +332,120 @@ class JobShopGraph:
     ) -> None:
         r"""Adds an edge to the graph.
 
-        It automatically determines the edge type based on the source and
-        destination nodes unless explicitly provided in the ``attr`` argument
-        via the ``type`` key. The edge type is a tuple of strings:
-        ``(source_node_type, "to", destination_node_type)``. If edges of
-        type "conjunctive" or "disjunctive" are being added, the "to"
-        component of the edge type will be replaced accordingly.
+        The edge type is stored as a tuple of strings:
+        ``(source_node_type, relation, destination_node_type)``. The relation
+        is ``"to"`` unless a different one is provided via the ``type`` key.
+
+        Two nodes can be connected by several edges if they have different
+        types. Adding an edge that already exists only updates its attributes.
 
         Args:
             u_of_edge:
-                The source node of the edge. Can be a :class:`Node`
+                The source node of the edge.
             v_of_edge:
-                The destination node of the edge. If it is a :class:`Node`,
-                its ``node_id`` is used as the destination. Otherwise, it
-                is assumed to be the ``node_id`` of the destination.
+                The destination node of the edge.
             \**attr:
-                Additional attributes to be added to the edge.
+                Additional attributes to be added to the edge. The ``type`` key
+                is used to set the type of the edge. It can be an
+                :class:`EdgeType`, the name of the relation, or the whole
+                tuple.
 
         Raises:
-            ValidationError: If ``u_of_edge`` or ``v_of_edge`` are not in the
-                graph.
+            ValidationError:
+                If ``u_of_edge`` or ``v_of_edge`` are not in the graph, or if
+                the edge type is not valid.
         """
-
-        # Ensure both nodes are in the graph
-        if u_of_edge not in self._nodes or v_of_edge not in self._nodes:
+        if not (self._is_in_graph(u_of_edge) and self._is_in_graph(v_of_edge)):
             raise ValidationError(
                 "`u_of_edge` and `v_of_edge` must be in the graph."
             )
-        edge_type = attr.pop("type", None)
-        self.edge_types.add((u_of_edge.node_id[0], "to", v_of_edge.node_id[0]))
-        if edge_type is None:
-            edge_type = (u_of_edge.node_id[0], "to", v_of_edge.node_id[0])
-            self.edge_types.add(edge_type)
-        else:
-            new_edge_type = (
-                u_of_edge.node_id[0],
-                edge_type.name,
-                v_of_edge.node_id[0],
-            )
-            edge_type = new_edge_type
-            self.edge_types.add(new_edge_type)
+        edge_type = self._get_edge_type(
+            u_of_edge, v_of_edge, attr.pop("type", None)
+        )
+        edge = (edge_type, u_of_edge.instance_id, v_of_edge.instance_id)
+        if edge in self._edge_attributes:
+            self._edge_attributes[edge].update(attr)
+            return
+
+        self._edge_attributes[edge] = attr
+        self.edge_types.add(edge_type)
         self.adjacency_in[v_of_edge][edge_type].append(u_of_edge)
         self.adjacency_out[u_of_edge][edge_type].append(v_of_edge)
 
+    def has_edge(self, u_of_edge: Node, v_of_edge: Node, **attr) -> bool:
+        r"""Returns whether there is an edge between the given nodes.
+
+        Args:
+            u_of_edge:
+                The source node of the edge.
+            v_of_edge:
+                The destination node of the edge.
+            \**attr:
+                Use the ``type`` key to set the type of the edge, as in
+                :meth:`add_edge`.
+        """
+        edge_type = self._get_edge_type(u_of_edge, v_of_edge, attr.get("type"))
+        edge = (edge_type, u_of_edge.instance_id, v_of_edge.instance_id)
+        return edge in self._edge_attributes
+
     def remove_node(self, node_id: tuple[str, int]) -> None:
-        """
-        Removes a node and its edges from the graph, then renumbers the
-        local IDs of subsequent nodes of the same type to maintain a
-        contiguous sequence.
+        """Removes a node and its edges from the graph.
 
-        This is a complex operation that involves modifying node IDs in-place
-        and ensuring all graph data structures remain consistent.
-        """
-        node_type_name, local_id = node_id
+        The local ids of the subsequent nodes of the same type are decreased by
+        one to keep them contiguous. The removed node loses its ``node_id``,
+        because it may now belong to a different node.
 
-        # 1. Verify the node exists before proceeding.
+        Args:
+            node_id:
+                The id of the node to remove. If there is no node with this id,
+                nothing is done.
+        """
         if node_id not in self._nodes_map:
             return
+        node = self._nodes_map[node_id]
+        node_type_name, local_id = node.node_id
 
-        node_to_remove = self._nodes_map[node_id]
+        # Remove the edges
+        for edge_type, neighbors in self.adjacency_out[node].items():
+            for neighbor in neighbors:
+                self.adjacency_in[neighbor][edge_type].remove(node)
+                del self._edge_attributes[
+                    (edge_type, node.instance_id, neighbor.instance_id)
+                ]
+        del self.adjacency_out[node]
+        for edge_type, neighbors in self.adjacency_in[node].items():
+            for neighbor in neighbors:
+                self.adjacency_out[neighbor][edge_type].remove(node)
+                del self._edge_attributes[
+                    (edge_type, neighbor.instance_id, node.instance_id)
+                ]
+        del self.adjacency_in[node]
 
-        if node_to_remove.node_type == NodeType.OPERATION:
-            operation = node_to_remove.operation
-            self.removed_nodes[NodeType.OPERATION.name.lower()][
-                operation.operation_id
-            ] = True
-        elif node_to_remove.node_type == NodeType.MACHINE:
-            self.removed_nodes[NodeType.MACHINE.name.lower()][
-                node_to_remove.machine_id
-            ] = True
-        elif node_to_remove.node_type == NodeType.JOB:
-            self.removed_nodes[NodeType.JOB.name.lower()][
-                node_to_remove.job_id
-            ] = True
-        else:
-            # For other node types, we can use a default id of 0
-            self.removed_nodes[node_type_name][0] = True
-
-        # 2. Remove all edges connected to the node from the adjacency lists.
-        # Update neighbors that have incoming edges from the node.
-        if node_to_remove in self.adjacency_out:
-            for edge_type, neighbors in self.adjacency_out[
-                node_to_remove
-            ].items():
-                for neighbor in list(neighbors):
-                    if (
-                        neighbor in self.adjacency_in
-                        and edge_type in self.adjacency_in[neighbor]
-                    ):
-                        self.adjacency_in[neighbor][edge_type].remove(
-                            node_to_remove
-                        )
-
-        # Update neighbors that have outgoing edges to the node to be removed.
-        if node_to_remove in self.adjacency_in:
-            for edge_type, neighbors in self.adjacency_in[
-                node_to_remove
-            ].items():
-                for neighbor in list(neighbors):
-                    if (
-                        neighbor in self.adjacency_out
-                        and edge_type in self.adjacency_out[neighbor]
-                    ):
-                        self.adjacency_out[neighbor][edge_type].remove(
-                            node_to_remove
-                        )
-
-        # Remove the node itself from the adjacency lists.
-        self.adjacency_out.pop(node_to_remove, None)
-        self.adjacency_in.pop(node_to_remove, None)
-
-        # 3. Physically remove the node from all tracking lists and maps.
-        self._nodes.remove(node_to_remove)
-        self._nodes_by_type[node_to_remove.node_type].remove(node_to_remove)
+        # Remove the node
+        self.removed_nodes[node_type_name][node.instance_id] = True
+        self._nodes.remove(node)
+        self._nodes_by_type[node.node_type].remove(node)
+        if node.node_type == NodeType.OPERATION:
+            self._nodes_by_job[node.operation.job_id].remove(node)
+            for machine_id in node.operation.machines:
+                self._nodes_by_machine[machine_id].remove(node)
         del self._nodes_map[node_id]
+        node.node_id = None
 
-        if node_to_remove.node_type == NodeType.OPERATION:
-            operation = node_to_remove.operation
-            self._nodes_by_job[operation.job_id].remove(node_to_remove)
-            for machine_id in operation.machines:
-                self._nodes_by_machine[machine_id].remove(node_to_remove)
-
-        # 4. Identify and renumber all subsequent nodes of the same type.
-        # Collect nodes that need re-numbering.
-        nodes_to_renumber = [
-            node
-            for node in self._nodes_by_type[node_to_remove.node_type]
-            if node.node_id[1] > local_id
-        ]
-        # Sort them by their current ID to process in the correct order.
-        nodes_to_renumber.sort(key=lambda n: n.node_id[1])
-
-        for node_to_update in nodes_to_renumber:
+        # Renumber the subsequent nodes. They are sorted by their local id.
+        # Nodes are hashed by their id, so they must be taken out of the
+        # adjacency dictionaries before changing it.
+        for node_to_update in self._nodes_by_type[node.node_type][local_id:]:
             old_node_id = node_to_update.node_id
-            new_node_id = (old_node_id[0], old_node_id[1] - 1)
-
-            # Remove the node from the adjacency lists.
-            in_edges = self.adjacency_in.pop(node_to_update, None)
-            out_edges = self.adjacency_out.pop(node_to_update, None)
-
-            # Mutate the node's ID.
-            node_to_update.node_id = new_node_id
-
-            # Re-insert adjacency data with the updated node object as the key.
-            if in_edges:
-                self.adjacency_in[node_to_update] = in_edges
-            if out_edges:
-                self.adjacency_out[node_to_update] = out_edges
-
-            # Update the main node map to reflect the new ID.
+            in_edges = self.adjacency_in.pop(node_to_update)
+            out_edges = self.adjacency_out.pop(node_to_update)
             del self._nodes_map[old_node_id]
-            self._nodes_map[new_node_id] = node_to_update
+
+            node_to_update.node_id = (node_type_name, old_node_id[1] - 1)
+
+            self.adjacency_in[node_to_update] = in_edges
+            self.adjacency_out[node_to_update] = out_edges
+            self._nodes_map[node_to_update.node_id] = node_to_update
 
     def remove_edge(
         self,
@@ -434,9 +455,8 @@ class JobShopGraph:
     ) -> None:
         r"""Removes an edge from the graph.
 
-        This method removes the edge between two nodes, updating the adjacency
-        lists accordingly. It also checks if the nodes are in the graph before
-        attempting to remove the edge.
+        If any of the nodes has been removed, nothing is done because their
+        edges were removed too.
 
         Args:
             u_of_edge:
@@ -444,45 +464,34 @@ class JobShopGraph:
             v_of_edge:
                 The destination node of the edge.
             \**attr:
-                Additional attributes to identify the edge type.
-        """
-        edge_type = attr.pop("type", None)
-        if edge_type is None:
-            edge_type = (u_of_edge.node_id[0], "to", v_of_edge.node_id[0])
+                Use the ``type`` key to set the type of the edge, as in
+                :meth:`add_edge`.
 
-        # check if any of the nodes has been removed
+        Raises:
+            ValidationError: If the edge is not in the graph.
+        """
         if self.is_removed(u_of_edge) or self.is_removed(v_of_edge):
             return
 
-        # Remove from adjacency lists
-        if u_of_edge in self.adjacency_out:
-            self.adjacency_out[u_of_edge][edge_type].remove(v_of_edge)
-        if v_of_edge in self.adjacency_in:
-            self.adjacency_in[v_of_edge][edge_type].remove(u_of_edge)
+        edge_type = self._get_edge_type(u_of_edge, v_of_edge, attr.get("type"))
+        edge = (edge_type, u_of_edge.instance_id, v_of_edge.instance_id)
+        if edge not in self._edge_attributes:
+            raise ValidationError(
+                f"There is no edge of type {edge_type} from {u_of_edge} to "
+                f"{v_of_edge}."
+            )
+        del self._edge_attributes[edge]
+        self.adjacency_out[u_of_edge][edge_type].remove(v_of_edge)
+        self.adjacency_in[v_of_edge][edge_type].remove(u_of_edge)
 
     def remove_isolated_nodes(self) -> None:
-        """Removes isolated nodes from the graph."""
-
-        # get isolated nodes, meaning nodes with no incoming or outgoing edges,
-        # for all edge types, meaning only empty lists
-        isolated_nodes = list()
-        for node in self._nodes:
-            cond1 = False
-            cond2 = False
-            if node in self.adjacency_in:
-                cond1 = all(
-                    not neighbors
-                    for neighbors in self.adjacency_in[node].values()
-                )
-            if node in self.adjacency_out:
-                cond2 = all(
-                    not neighbors
-                    for neighbors in self.adjacency_out[node].values()
-                )
-            if cond1 and cond2:
-                isolated_nodes.append(node)
-
-        # Remove isolated nodes
+        """Removes the nodes without incoming or outgoing edges."""
+        isolated_nodes = [
+            node
+            for node in self._nodes
+            if not any(self.adjacency_in[node].values())
+            and not any(self.adjacency_out[node].values())
+        ]
         for node in isolated_nodes:
             self.remove_node(node.node_id)
 
@@ -491,25 +500,12 @@ class JobShopGraph:
 
         Args:
             node:
-                The node to check. Can be a :class:`Node`.
+                The node to check.
         """
-
-        if node.node_type.name == NodeType.OPERATION.name:
-            return self.removed_nodes[NodeType.OPERATION.name.lower()][
-                node.operation.operation_id
-            ]
-        if node.node_type.name == NodeType.MACHINE.name:
-            return self.removed_nodes[NodeType.MACHINE.name.lower()][
-                node.machine_id
-            ]
-        if node.node_type.name == NodeType.JOB.name:
-            return self.removed_nodes[NodeType.JOB.name.lower()][node.job_id]
-        # Default case for other node types
-        return (
-            self.removed_nodes[node.node_type.name.lower()][0]
-            if node.node_type.name.lower() in self.removed_nodes
-            else False
-        )
+        removed = self.removed_nodes.get(node.node_type.name.lower())
+        if removed is None:
+            return False  # No nodes of this type have been added
+        return removed[node.instance_id]
 
     def non_removed_nodes(self) -> list[Node]:
         """Returns the nodes that are not removed from the graph."""
@@ -579,20 +575,28 @@ class JobShopGraph:
     @property
     def edge_index_dict(self) -> dict[tuple[str, str, str], np.ndarray]:
         """Returns the edge index as a dictionary of numpy arrays.
-        The keys are edge types, and the values are numpy arrays of shape
-        (2, num_edges) representing the edges of that type.
+
+        The keys are the elements of :attr:`edge_types`, and the values are
+        numpy arrays of shape ``(2, num_edges)`` with the local ids of the
+        nodes connected by the edges of that type. If all the edges of a type
+        have been removed, its array has shape ``(2, 0)``.
         """
-        edge_index: DefaultDict[tuple[str, str, str], np.ndarray] = (
-            collections.defaultdict(lambda: np.empty((2, 0), np.int32))
-        )
+        sources: dict[tuple[str, str, str], list[int]] = {
+            edge_type: [] for edge_type in sorted(self.edge_types)
+        }
+        destinations: dict[tuple[str, str, str], list[int]] = {
+            edge_type: [] for edge_type in sources
+        }
         for node, edges in self.adjacency_out.items():
-            src = node.node_id[1]
+            local_id = node.node_id[1]
             for edge_type, neighbors in edges.items():
-                if len(neighbors) == 0:
-                    continue
-                dst = np.array(
-                    [[src, neighbor.node_id[1]] for neighbor in neighbors],
-                    dtype=np.int32,
-                ).T
-                edge_index[edge_type] = np.hstack((edge_index[edge_type], dst))
-        return dict(edge_index)
+                sources[edge_type].extend([local_id] * len(neighbors))
+                destinations[edge_type].extend(
+                    neighbor.node_id[1] for neighbor in neighbors
+                )
+        return {
+            edge_type: np.array(
+                [sources[edge_type], destinations[edge_type]], dtype=np.int32
+            )
+            for edge_type in sources
+        }

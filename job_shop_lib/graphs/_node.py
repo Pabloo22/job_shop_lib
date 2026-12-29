@@ -15,7 +15,13 @@ class Node:
     the graph. The id must be unique for each node in the graph, and should be
     used to identify the node in the networkx graph. The id is a tuple
     containing the node type's name as a string and a local integer id,
-    e.g., ``("MACHINE", 42)``.
+    e.g., ``("machine", 42)``.
+
+    The local id changes when nodes of the same type are removed from the
+    graph, so that ids are always contiguous. Use :attr:`instance_id` to
+    identify the operation, machine, or job represented by the node throughout
+    the whole life of the graph. A node loses its ``node_id`` when it is
+    removed from the graph.
 
     Depending on the type of the node, it can have different attributes. The
     following table shows the attributes of each type of node:
@@ -32,7 +38,8 @@ class Node:
 
     In terms of equality, two nodes are equal if they have the same id.
     Additionally, a node is equal to a tuple if the tuple is equal to
-    its id. It is also hashable by its id.
+    its id. It is also hashable by its id. A node without an id is only equal
+    to itself.
 
     This allows for using the node as a key in a dictionary, at the same time
     we can use its id to index that dictionary. Example:
@@ -40,14 +47,15 @@ class Node:
     .. code-block:: python
 
         node = Node(NodeType.SOURCE)
-        node.node_id = ("SOURCE", 0)
+        node.node_id = ("source", 0)
         graph = {node: "some value"}
         print(graph[node])  # "some value"
-        print(graph[("SOURCE", 0)])  # "some value"
+        print(graph[("source", 0)])  # "some value"
 
     Args:
         node_type:
-            The type of the node. See :class:`NodeType` for theavailable types.
+            The type of the node. See :class:`NodeType` for the available
+            types.
         operation:
             The operation of the node. Required if ``node_type`` is
             :attr:`NodeType.OPERATION`.
@@ -73,6 +81,10 @@ class Node:
         "_operation": ("The operation associated with the node."),
         "_machine_id": ("The machine ID associated with the node."),
         "_job_id": "The job ID associated with the node.",
+        "_instance_id": (
+            "Permanent identifier for nodes that do not represent an "
+            "operation, machine, or job."
+        ),
     }
 
     def __init__(
@@ -97,19 +109,56 @@ class Node:
         self._operation = operation
         self._machine_id = machine_id
         self._job_id = job_id
+        self._instance_id: int | None = None
 
     @property
     def node_id(self) -> tuple[str, int]:
-        """Returns a unique identifier for the node."""
+        """Returns a unique identifier for the node.
+
+        Raises:
+            UninitializedAttributeError:
+                If the node has not been added to a graph, or if it has been
+                removed from it.
+        """
         if self._node_id is None:
             raise UninitializedAttributeError(
-                "Node has not been assigned an id."
+                "Node has no id. It has not been added to a graph yet, or it "
+                "has been removed from it."
             )
         return self._node_id
 
     @node_id.setter
-    def node_id(self, value: tuple[str, int]) -> None:
+    def node_id(self, value: tuple[str, int] | None) -> None:
         self._node_id = value
+
+    @property
+    def instance_id(self) -> int:
+        """Returns an identifier that does not change when nodes are removed.
+
+        It is the ``operation_id``, ``machine_id``, or ``job_id`` for nodes of
+        these types. For the rest of the nodes, it is the number of nodes of
+        the same type that had been added to the graph before this one.
+
+        Raises:
+            UninitializedAttributeError:
+                If the node does not represent an operation, machine, or job,
+                and it has never been added to a graph.
+        """
+        if self.node_type == NodeType.OPERATION:
+            return self.operation.operation_id
+        if self.node_type == NodeType.MACHINE:
+            return self.machine_id
+        if self.node_type == NodeType.JOB:
+            return self.job_id
+        if self._instance_id is None:
+            raise UninitializedAttributeError(
+                "Node has not been added to a graph yet."
+            )
+        return self._instance_id
+
+    @instance_id.setter
+    def instance_id(self, value: int) -> None:
+        self._instance_id = value
 
     @property
     def operation(self) -> Operation:
@@ -155,9 +204,13 @@ class Node:
         return hash(self.node_id)
 
     def __eq__(self, __value: object) -> bool:
+        if self is __value:
+            return True
+        if self._node_id is None:
+            return False
         if isinstance(__value, Node):
-            return self.node_id == __value.node_id
-        return self.node_id == __value
+            return self._node_id == __value._node_id
+        return self._node_id == __value
 
     def __repr__(self) -> str:
         # Use self.node_id to trigger UninitializedAttributeError if not set
