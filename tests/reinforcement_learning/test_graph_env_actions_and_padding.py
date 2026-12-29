@@ -127,14 +127,14 @@ def test_padded_observations_are_in_the_observation_space(
 @pytest.mark.parametrize("builder", GRAPH_BUILDERS)
 def test_padding_only_adds_rows_at_the_end(builder, instance, seeded_rng):
     env = SingleJobShopGraphEnv(builder(instance), FEATURES, use_padding=True)
+    env_without_padding = SingleJobShopGraphEnv(builder(instance), FEATURES)
     obs, _ = env.reset()
+    env_without_padding.reset()
     done = False
     while not done:
         action = seeded_rng.choice(list(_valid_actions(obs)))
         obs, _, done, *_ = env.step((action[0], action[1]))
-        env.use_padding = False
-        expected = env.get_observation()
-        env.use_padding = True
+        expected, *_ = env_without_padding.step((action[0], action[1]))
 
         pairs = [
             (
@@ -421,6 +421,19 @@ def test_feature_names_match_the_observation(
     info["feature_names"]["job"].clear()
     _, info = env.reset()
     assert info["feature_names"]["job"] == ["Duration", "IsReady"]
+
+
+@pytest.mark.parametrize("use_padding", [True, False])
+def test_padding_cannot_be_changed(use_padding, ft06_instance):
+    """The observation space depends on it, and it is only created once."""
+    env = SingleJobShopGraphEnv(
+        build_disjunctive_graph(ft06_instance),
+        FEATURES,
+        use_padding=use_padding,
+    )
+    with pytest.raises(AttributeError):
+        env.use_padding = not use_padding  # type: ignore[misc]
+    assert env.use_padding == use_padding
 
 
 def test_vectorized_env_with_padding(ft06_instance):

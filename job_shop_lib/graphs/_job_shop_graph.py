@@ -160,8 +160,13 @@ class JobShopGraph:
 
     @property
     def nodes(self) -> list[Node]:
-        """List of the nodes in the graph. It does not include removed ones."""
-        return self._nodes
+        """List of the nodes in the graph. It does not include removed ones.
+
+        It is a copy, so nodes can be removed while iterating over it. The same
+        applies to :attr:`nodes_by_type`, :attr:`nodes_by_machine`, and
+        :attr:`nodes_by_job`.
+        """
+        return self._nodes.copy()
 
     @property
     def nodes_map(self) -> dict[tuple[str, int], Node]:
@@ -171,17 +176,23 @@ class JobShopGraph:
     @property
     def nodes_by_type(self) -> dict[NodeType, list[Node]]:
         """Dictionary mapping node types to lists of nodes."""
-        return self._nodes_by_type
+        return collections.defaultdict(
+            list,
+            {
+                node_type: nodes.copy()
+                for node_type, nodes in self._nodes_by_type.items()
+            },
+        )
 
     @property
     def nodes_by_machine(self) -> list[list[Node]]:
         """List of lists mapping machine ids to operation nodes."""
-        return self._nodes_by_machine
+        return [nodes.copy() for nodes in self._nodes_by_machine]
 
     @property
     def nodes_by_job(self) -> list[list[Node]]:
         """List of lists mapping job ids to operation nodes."""
-        return self._nodes_by_job
+        return [nodes.copy() for nodes in self._nodes_by_job]
 
     @property
     def num_edges(self) -> int:
@@ -221,13 +232,15 @@ class JobShopGraph:
 
         Raises:
             ValidationError:
-                If the node is already in the graph, or if there is already a
-                node representing the same operation, machine, or job.
+                If the node is already in the graph, if there is already a
+                node representing the same operation, machine, or job, or if
+                these are not in the instance.
         """
         node = node_for_adding
         node_type_name = node.node_type.name.lower()
         if self._is_in_graph(node):
             raise ValidationError(f"{node} is already in the graph.")
+        self._check_is_in_instance(node)
 
         if node.node_type == NodeType.OPERATION:
             num_instance_ids = self.instance.num_operations
@@ -273,6 +286,32 @@ class JobShopGraph:
 
         self.adjacency_in[node] = {}
         self.adjacency_out[node] = {}
+
+    def _check_is_in_instance(self, node: Node) -> None:
+        """Raises an error if the ids of the node are not in the instance."""
+        machine_ids: list[int] = []
+        job_ids: list[int] = []
+        operation_ids: list[int] = []
+        if node.node_type == NodeType.OPERATION:
+            operation_ids.append(node.operation.operation_id)
+            job_ids.append(node.operation.job_id)
+            machine_ids.extend(node.operation.machines)
+        elif node.node_type == NodeType.MACHINE:
+            machine_ids.append(node.machine_id)
+        elif node.node_type == NodeType.JOB:
+            job_ids.append(node.job_id)
+
+        for name, ids, num_ids in (
+            ("operation", operation_ids, self.instance.num_operations),
+            ("job", job_ids, self.instance.num_jobs),
+            ("machine", machine_ids, self.instance.num_machines),
+        ):
+            for id_ in ids:
+                if not 0 <= id_ < num_ids:
+                    raise ValidationError(
+                        f"Cannot add {node}: {name} {id_} is not in the "
+                        f"instance. Valid ids go from 0 to {num_ids - 1}."
+                    )
 
     def _is_in_graph(self, node: Node) -> bool:
         """Returns whether this exact node object is currently in the graph.

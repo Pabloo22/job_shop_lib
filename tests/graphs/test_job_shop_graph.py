@@ -3,7 +3,7 @@ from collections import defaultdict
 import pytest
 import networkx as nx
 
-from job_shop_lib import JobShopInstance
+from job_shop_lib import JobShopInstance, Operation
 from job_shop_lib.exceptions import (
     UninitializedAttributeError,
     ValidationError,
@@ -470,6 +470,78 @@ def test_reading_attributes_does_not_change_the_graph(
             _ = dictionary[unknown_key]  # type: ignore[index]
         assert unknown_key not in dictionary
     assert set(graph.edge_index_dict) == graph.edge_types
+
+
+@pytest.mark.parametrize(
+    "get_nodes",
+    [
+        lambda graph: graph.nodes,
+        lambda graph: graph.nodes_by_type[NodeType.OPERATION],
+        lambda graph: graph.nodes_by_machine[0],
+        lambda graph: graph.nodes_by_job[0],
+    ],
+    ids=["nodes", "nodes_by_type", "nodes_by_machine", "nodes_by_job"],
+)
+def test_nodes_can_be_removed_inside_a_loop(
+    example_job_shop_instance: JobShopInstance, get_nodes
+):
+    graph = build_disjunctive_graph(example_job_shop_instance)
+    num_nodes = len(graph.nodes)
+    num_nodes_to_remove = len(get_nodes(graph))
+    assert num_nodes_to_remove > 1
+
+    for node in get_nodes(graph):
+        graph.remove_node(node.node_id)
+
+    assert not get_nodes(graph)
+    assert len(graph.nodes) == num_nodes - num_nodes_to_remove
+    _assert_is_consistent(graph)
+
+
+def _operation_from_another_instance(**attributes) -> Operation:
+    operation = Operation(attributes.pop("machines", 0), 1)
+    operation.job_id = 0
+    operation.position_in_job = 0
+    operation.operation_id = 0
+    for name, value in attributes.items():
+        setattr(operation, name, value)
+    return operation
+
+
+@pytest.mark.parametrize(
+    "node",
+    [
+        Node(NodeType.MACHINE, machine_id=3),
+        Node(NodeType.MACHINE, machine_id=-1),
+        Node(NodeType.JOB, job_id=3),
+        Node(NodeType.JOB, job_id=-1),
+        Node(
+            NodeType.OPERATION,
+            operation=_operation_from_another_instance(operation_id=9),
+        ),
+        Node(
+            NodeType.OPERATION,
+            operation=_operation_from_another_instance(job_id=3),
+        ),
+        Node(
+            NodeType.OPERATION,
+            operation=_operation_from_another_instance(machines=[0, 3]),
+        ),
+    ],
+    ids=repr,
+)
+def test_adding_a_node_that_is_not_in_the_instance_raises_error(
+    example_job_shop_instance: JobShopInstance, node: Node
+):
+    """The instance has 3 jobs, 3 machines, and 9 operations."""
+    graph = JobShopGraph(example_job_shop_instance, add_operation_nodes=False)
+    with pytest.raises(ValidationError, match="not in the instance"):
+        graph.add_node(node)
+
+    assert not graph.nodes
+    assert not graph.removed_nodes
+    assert not any(graph.nodes_by_job + graph.nodes_by_machine)
+    _assert_is_consistent(graph)
 
 
 if __name__ == "__main__":

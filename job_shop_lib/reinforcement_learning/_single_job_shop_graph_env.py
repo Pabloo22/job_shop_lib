@@ -138,7 +138,8 @@ class SingleJobShopGraphEnv(gym.Env):
 
         use_padding:
             Whether the observations are padded to the shapes defined in the
-            observation space.
+            observation space. It cannot be changed after creating the
+            environment.
 
     Args:
         job_shop_graph:
@@ -229,7 +230,7 @@ class SingleJobShopGraphEnv(gym.Env):
             [self.instance.num_operations, self.instance.num_machines + 1],
             start=[0, -1],
         )
-        self.use_padding = use_padding
+        self._use_padding = use_padding
         self.observation_space: gym.spaces.Dict = self._get_observation_space()
         self.render_mode = render_mode
         if render_config is None:
@@ -247,6 +248,14 @@ class SingleJobShopGraphEnv(gym.Env):
     def job_shop_graph(self) -> JobShopGraph:
         """Returns the job shop graph."""
         return self.graph_updater.job_shop_graph
+
+    @property
+    def use_padding(self) -> bool:
+        """Returns whether the observations are padded.
+
+        It is read-only because the observation space depends on it.
+        """
+        return self._use_padding
 
     def current_makespan(self) -> int:
         """Returns current makespan of partial schedule."""

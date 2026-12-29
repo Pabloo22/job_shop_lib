@@ -143,10 +143,9 @@ def add_machine_nodes(graph: JobShopGraph) -> None:
 
 def add_operation_machine_edges(graph: JobShopGraph) -> None:
     """Adds edges between operation and machine nodes."""
+    nodes_by_machine = graph.nodes_by_machine
     for machine_node in graph.nodes_by_type[NodeType.MACHINE]:
-        operation_nodes_in_machine = graph.nodes_by_machine[
-            machine_node.machine_id
-        ]
+        operation_nodes_in_machine = nodes_by_machine[machine_node.machine_id]
         for operation_node in operation_nodes_in_machine:
             graph.add_edge(machine_node, operation_node)
             graph.add_edge(operation_node, machine_node)
@@ -172,8 +171,9 @@ def add_job_nodes(graph: JobShopGraph) -> None:
 
 def add_operation_job_edges(graph: JobShopGraph) -> None:
     """Adds edges between operation and job nodes."""
+    nodes_by_job = graph.nodes_by_job
     for job_node in graph.nodes_by_type[NodeType.JOB]:
-        operation_nodes_in_job = graph.nodes_by_job[job_node.job_id]
+        operation_nodes_in_job = nodes_by_job[job_node.job_id]
         for operation_node in operation_nodes_in_job:
             graph.add_edge(job_node, operation_node)
             graph.add_edge(operation_node, job_node)
