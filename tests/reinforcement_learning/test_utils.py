@@ -425,7 +425,7 @@ def test_get_optimal_actions_initial_and_after_step(
     ]
 
     # Compute mapping and expected optimal ids
-    mapping = get_optimal_actions(optimal_obs, actions)
+    mapping = get_optimal_actions(optimal_obs, actions, None)
     expected_ones = {
         (op.operation_id, op.machine_id, op.job_id)
         for op in optimal_obs.optimal_available
@@ -443,7 +443,7 @@ def test_get_optimal_actions_initial_and_after_step(
     actions = [
         (op.operation_id, op.machine_id, op.job_id) for op in available_ops
     ]
-    mapping = get_optimal_actions(optimal_obs, actions)
+    mapping = get_optimal_actions(optimal_obs, actions, None)
     expected_ones = {
         (op.operation_id, op.machine_id, op.job_id)
         for op in optimal_obs.optimal_available
@@ -473,7 +473,7 @@ def test_get_optimal_actions_marks_non_optimal_zero(
     else:
         actions_with_fake = []
 
-    mapping = get_optimal_actions(optimal_obs, actions_with_fake)
+    mapping = get_optimal_actions(optimal_obs, actions_with_fake, None)
 
     # Fake action should be marked as non-optimal (0)
     if actions_with_fake:

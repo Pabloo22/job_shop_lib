@@ -38,13 +38,10 @@ class MultiJobShopGraphEnv(gym.Env):
     for each reset, creates a graph representation, and manages the scheduling
     process using a :class:`~job_shop_lib.dispatching.Dispatcher`.
 
-    The observation space includes:
-
-    - removed_nodes: Binary vector indicating removed nodes.
-    - edge_index: Edge list in COO format.
-    - operations: Matrix of operation features.
-    - jobs: Matrix of job features (if applicable).
-    - machines: Matrix of machine features (if applicable).
+    The observations and actions are the same as in
+    :class:`~job_shop_lib.reinforcement_learning.SingleJobShopGraphEnv`. If
+    padding is used, the arrays have the shapes required by the biggest
+    instance that can be generated.
 
     Internally, the class creates a
     :class:`~job_shop_lib.reinforcement_learning.SingleJobShopGraphEnv`
@@ -57,8 +54,9 @@ class MultiJobShopGraphEnv(gym.Env):
             generates a new problem instance on each reset.
 
         action_space:
-            :class:`gymnasium.spaces.Discrete`) action space with size equal to
-            the maximum number of jobs.
+            :class:`gymnasium.spaces.MultiDiscrete` space representing
+            (operation_id, machine_id) pairs for the biggest instance that can
+            be generated.
 
         observation_space:
             Dictionary of observation spaces. Keys are defined in
@@ -143,6 +141,14 @@ class MultiJobShopGraphEnv(gym.Env):
         render_config:
             Configuration for rendering. See
             :class:`~job_shop_lib.RenderConfig`.
+
+        use_padding:
+            Whether to fill the arrays of the observation with -1 to keep their
+            shapes constant, even for instances of different sizes. Defaults to
+            ``False``. In that case, the observation space is replaced on each
+            reset by the one of the new instance. See
+            :class:`~job_shop_lib.reinforcement_learning.SingleJobShopGraphEnv`
+            for more information.
     """
 
     def __init__(
@@ -163,6 +169,7 @@ class MultiJobShopGraphEnv(gym.Env):
         ] = DispatcherObserverConfig(class_type=MakespanReward),
         render_mode: str | None = None,
         render_config: RenderConfig | None = None,
+        use_padding: bool = False,
     ) -> None:
         super().__init__()
 
@@ -181,6 +188,7 @@ class MultiJobShopGraphEnv(gym.Env):
             ready_operations_filter=ready_operations_filter,
             render_mode=render_mode,
             render_config=render_config,
+            use_padding=use_padding,
         )
         self.instance_generator = instance_generator
         self.graph_initializer = graph_initializer
@@ -234,6 +242,11 @@ class MultiJobShopGraphEnv(gym.Env):
         )
 
     @property
+    def use_padding(self) -> bool:
+        """Returns whether the observations are padded."""
+        return self.single_job_shop_graph_env.use_padding
+
+    @property
     def job_shop_graph(self) -> JobShopGraph:
         """Returns the current job shop graph."""
         return self.single_job_shop_graph_env.job_shop_graph
@@ -269,17 +282,25 @@ class MultiJobShopGraphEnv(gym.Env):
             job_shop_graph=graph,
             feature_observer_configs=self.feature_observer_configs,
             reward_function_config=self.reward_function_config,
+            graph_updater_config=self.graph_updater_config,
             ready_operations_filter=self.ready_operations_filter,
             render_mode=self.render_mode,
             render_config=self.render_config,
+            use_padding=self.use_padding,
         )
+        self.single_job_shop_graph_env.action_space = self.action_space
+        if self.use_padding:
+            # Pad to the shapes of the biggest instance
+            self.single_job_shop_graph_env.observation_space = (
+                self.observation_space
+            )
+        else:
+            self.observation_space = (
+                self.single_job_shop_graph_env.observation_space
+            )
         obs, info = self.single_job_shop_graph_env.reset(
             seed=seed, options=options
         )
-        self.observation_space = deepcopy(
-            self.single_job_shop_graph_env.observation_space
-        )
-
         return obs, info
 
     def step(
@@ -290,8 +311,8 @@ class MultiJobShopGraphEnv(gym.Env):
         Args:
             action:
                 The action to take. The action is a tuple of two integers
-                (job_id, machine_id):
-                the job ID and the machine ID in which to schedule the
+                (operation_id, machine_id):
+                the operation ID and the machine ID in which to schedule the
                 operation.
 
         Returns:
@@ -302,10 +323,8 @@ class MultiJobShopGraphEnv(gym.Env):
             - Whether the environment is done.
             - Whether the episode was truncated (always False).
             - A dictionary with additional information. The dictionary
-              contains the following keys: "feature_names", the names of the
-              features in the observation; and "available_operations_with_ids",
-              a list of available actions in the form of (operation_id,
-              machine_id, job_id).
+              contains the key "feature_names", the names of the features in
+              the observation.
         """
         obs, reward, done, truncated, info = (
             self.single_job_shop_graph_env.step(action)
@@ -313,32 +332,12 @@ class MultiJobShopGraphEnv(gym.Env):
 
         return obs, reward, done, truncated, info
 
-    def _get_output_shape(
-        self, key: str
-    ) -> tuple[int, ...] | dict[str, tuple[int, ...]]:
-        """Returns the output shape of the observation space key."""
-        space = self.observation_space[key]
-
-        if isinstance(space, gym.spaces.Box):
-            assert space.shape is not None  # mypy
-            return space.shape
-        elif isinstance(space, gym.spaces.Dict):
-            shapes: dict[str, tuple[int, ...]] = {}
-            for k, v in space.spaces.items():
-                assert v.shape is not None  # mypy knows shape is tuple now
-                shapes[k] = v.shape
-            return shapes
-        else:
-            raise ValueError(
-                f"Unsupported space type for key {key}: {type(space)}"
-            )
-
     def render(self) -> None:
         self.single_job_shop_graph_env.render()
 
     def get_available_actions_with_ids(self) -> NDArray[np.int32]:
-        """Returns a list of available actions in the form of
-        (operation_id, machine_id, job_id)."""
+        """Returns an array with the available actions in the form of
+        (operation_id, machine_id, job_id). It is never padded."""
         return self.single_job_shop_graph_env.get_available_actions_with_ids()
 
     def validate_action(self, action: tuple[int, int]) -> None:
@@ -347,8 +346,7 @@ class MultiJobShopGraphEnv(gym.Env):
         Args:
             action:
                 The action to validate. The action is a tuple of two integers
-                (job_id, machine_id): the job ID and the machine ID in which
-                to schedule the operation.
+                (operation_id, machine_id), as in :meth:`step`.
 
         Raises:
             ValidationError: If the action is invalid.

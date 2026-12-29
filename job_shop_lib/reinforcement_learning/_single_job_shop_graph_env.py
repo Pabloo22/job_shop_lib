@@ -3,7 +3,6 @@
 from copy import deepcopy
 from collections.abc import Callable, Sequence
 from typing import Any
-import warnings
 
 import matplotlib.pyplot as plt
 import gymnasium as gym
@@ -36,14 +35,19 @@ from job_shop_lib.reinforcement_learning import (
     RenderConfig,
     ObservationSpaceKey,
     ObservationDict,
+    add_padding,
+)
+from job_shop_lib.reinforcement_learning._utils import (
+    get_operation_and_machine_id,
+    has_node_type,
 )
 from job_shop_lib.exceptions import ValidationError
 
 
-_FEATURE_TYPE_STR_TO_NODE_TYPE = {
-    FeatureType.OPERATIONS.value: NodeType.OPERATION,
-    FeatureType.MACHINES.value: NodeType.MACHINE,
-    FeatureType.JOBS.value: NodeType.JOB,
+_FEATURE_TYPE_TO_NODE_TYPE = {
+    FeatureType.OPERATIONS: NodeType.OPERATION,
+    FeatureType.MACHINES: NodeType.MACHINE,
+    FeatureType.JOBS: NodeType.JOB,
 }
 
 
@@ -60,13 +64,25 @@ class SingleJobShopGraphEnv(gym.Env):
 
         - "edge_index_dict": Dictionary mapping edge types to
           their COO format indices.
-        - "available_operations_with_ids": List of available actions
-          represented as (operation_id, machine_id, job_id) tuples.
+        - "available_operations_with_ids": Array with the available actions.
+          Each row has the form (operation_id, machine_id, job_id).
         - "node_features_dict": (optional) Dictionary mapping node types to
           their feature matrices.
+        - "node_mask_dict": (only with padding) Dictionary mapping node types
+          to boolean arrays that indicate which rows of their feature matrices
+          are not padding.
+
+        See :class:`~job_shop_lib.reinforcement_learning.ObservationDict`.
 
     Action Space:
-        MultiDiscrete space representing (operation_id, machine_id) pairs.
+        MultiDiscrete space representing (operation_id, machine_id) pairs. Not
+        all the actions in this space are valid. The valid ones are listed in
+        the "available_operations_with_ids" key of the observation.
+
+    All these ids are the local ids of the nodes in the current graph. They
+    change when nodes are removed from it, so they must be read again from each
+    new observation. If the graph does not have machine nodes (e.g., the
+    disjunctive graph), the ids of the machines in the instance are used.
 
     Render Modes:
 
@@ -103,11 +119,14 @@ class SingleJobShopGraphEnv(gym.Env):
 
             - "edge_index_dict": Dictionary mapping edge types to
               their COO format indices.
-            - "available_operations_with_ids": List of available
-              actions represented as
-              (operation_id, machine_id, job_id) tuples.
+            - "available_operations_with_ids": Array with the available
+              actions. Each row has the form
+              (operation_id, machine_id, job_id).
             - "node_features_dict": (optional) Dictionary mapping
               node types to their feature matrices.
+            - "node_mask_dict": (only with padding) Dictionary mapping
+              node types to boolean arrays that indicate which rows of
+              their feature matrices are not padding.
 
         render_mode:
             The mode for rendering the environment ("human", "save_video",
@@ -116,6 +135,10 @@ class SingleJobShopGraphEnv(gym.Env):
         gantt_chart_creator:
             Creates Gantt chart visualizations. See
             :class:`~job_shop_lib.visualization.GanttChartCreator`.
+
+        use_padding:
+            Whether the observations are padded to the shapes defined in the
+            observation space.
 
     Args:
         job_shop_graph:
@@ -135,6 +158,19 @@ class SingleJobShopGraphEnv(gym.Env):
         render_config:
             Configuration for rendering (e.g., paths for saving videos
             or GIFs). See :class:`~job_shop_lib.visualization.RenderConfig`.
+        use_padding:
+            Whether to fill the arrays of the observation with -1 to keep their
+            shapes constant. Defaults to ``False``, because libraries for graph
+            neural networks, such as PyTorch Geometric, support graphs of
+            different sizes and would treat the padding as real nodes and
+            edges.
+
+            Set it to ``True`` for tools that require arrays with a fixed
+            shape, such as Gymnasium's vectorized environments. Nodes are
+            removed from the graph during the episode, so the arrays become
+            smaller otherwise. Without padding, the observation space only
+            describes the initial observation, and the following ones may not
+            be contained in it.
     """
 
     metadata = {"render_modes": ["human", "save_video", "save_gif"]}
@@ -163,6 +199,7 @@ class SingleJobShopGraphEnv(gym.Env):
         ) = filter_dominated_operations,
         render_mode: str | None = None,
         render_config: RenderConfig | None = None,
+        use_padding: bool = False,
     ) -> None:
         super().__init__()
         # Used for resetting the environment
@@ -187,10 +224,12 @@ class SingleJobShopGraphEnv(gym.Env):
         self.reward_function = reward_function_config.class_type(
             dispatcher=self.dispatcher, **reward_function_config.kwargs
         )
+        # The machine id can be -1, so there is one more value than machines
         self.action_space = gym.spaces.MultiDiscrete(
-            [self.instance.num_jobs, self.instance.num_machines], start=[0, -1]
+            [self.instance.num_operations, self.instance.num_machines + 1],
+            start=[0, -1],
         )
-
+        self.use_padding = use_padding
         self.observation_space: gym.spaces.Dict = self._get_observation_space()
         self.render_mode = render_mode
         if render_config is None:
@@ -213,91 +252,84 @@ class SingleJobShopGraphEnv(gym.Env):
         """Returns current makespan of partial schedule."""
         return self.dispatcher.schedule.makespan()
 
-    def machine_utilization(  # noqa: DOC201,DOC203
-        self,
-    ) -> NDArray[np.float32]:
-        """Returns utilization percentage for each machine.
-
-        Returns:
-            Utilization percentage for each machine as a numpy array.
-
-        .. deprecated:: 1.1.2
-            This method is deprecated and will be removed in version 2.0.0.
-        """
-        warnings.warn(
-            "machine_utilization is deprecated and will be removed in "
-            "version 2.0.0",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        total_time = max(1, self.current_makespan())  # Avoid division by zero
-        machine_busy_time = np.zeros(
-            self.instance.num_machines, dtype=np.float32
-        )
-
-        for m_id, m_schedule in enumerate(self.dispatcher.schedule.schedule):
-            machine_busy_time[m_id] = sum(
-                op.operation.duration for op in m_schedule
-            )
-
-        return machine_busy_time / total_time  # type: ignore[return-value]
-
     def _get_observation_space(self) -> gym.spaces.Dict:
-        """Returns the observation space dictionary."""
+        """Returns the observation space dictionary.
 
-        obs_space = gym.spaces.Dict()
-        initial_edge_index_dict = self.initial_job_shop_graph.edge_index_dict
-        edge_index_space = gym.spaces.Dict(
-            {
-                key: gym.spaces.Box(  # type: ignore
-                    low=0,
-                    high=np.iinfo(np.int32).max,
-                    shape=edges.shape,
-                    dtype=np.int32,
-                )
-                for key, edges in initial_edge_index_dict.items()
-            }
-        )
-        obs_space[ObservationSpaceKey.EDGE_INDEX] = edge_index_space
-
-        num_available_actions = len(self.get_available_actions_with_ids())
-        available_actions_with_ids_space = gym.spaces.Box(
-            low=np.full((num_available_actions, 3), -1, dtype=np.int32),
-            high=np.array(
-                [
-                    len(self.job_shop_graph.nodes_by_type[NodeType.OPERATION])
-                    - 1,
-                    len(self.job_shop_graph.nodes_by_type[NodeType.MACHINE])
-                    - 1,
-                    len(self.job_shop_graph.nodes_by_type[NodeType.JOB]) - 1,
-                ],
-                dtype=np.int32,
+        The size of the graph can only decrease, so the shapes of the initial
+        observation are used. The exception is the number of available actions.
+        """
+        initial_observation = self._get_observation_without_padding()
+        available_actions = initial_observation[
+            "available_operations_with_ids"
+        ]
+        num_available_actions = len(available_actions)
+        if self.use_padding:
+            # There is at most one available operation per job
+            num_available_actions = sum(
+                max((len(operation.machines) for operation in job), default=0)
+                for job in self.instance.jobs
             )
-            .reshape(1, 3)
-            .repeat(num_available_actions, axis=0),
-            shape=(num_available_actions, 3),
+        max_ids = np.array(
+            [
+                self.instance.num_operations - 1,
+                self.instance.num_machines - 1,
+                self.instance.num_jobs - 1,
+            ],
             dtype=np.int32,
         )
-        obs_space[ObservationSpaceKey.ACTION_MASK] = (
-            available_actions_with_ids_space
-        )
-        if not self.composite_observer.features:
-            return obs_space
-        node_features_space = gym.spaces.Dict(
-            {
-                feature_type.value: gym.spaces.Box(
-                    low=-np.inf,
-                    high=np.inf,
-                    shape=matrix.shape,
-                    dtype=np.float32,
+        spaces: dict[str, gym.Space] = {
+            ObservationSpaceKey.EDGE_INDEX.value: gym.spaces.Dict(
+                {
+                    edge_type: gym.spaces.Box(  # type: ignore[misc]
+                        low=-1,
+                        high=np.iinfo(np.int32).max,
+                        shape=edge_index.shape,
+                        dtype=np.int32,
+                    )
+                    for edge_type, edge_index in initial_observation[
+                        "edge_index_dict"
+                    ].items()
+                }
+            ),
+            ObservationSpaceKey.ACTION_MASK.value: gym.spaces.Box(
+                low=-1,
+                high=np.tile(max_ids, (num_available_actions, 1)),
+                shape=(num_available_actions, 3),
+                dtype=np.int32,
+            ),
+        }
+        if "node_features_dict" in initial_observation:
+            spaces[ObservationSpaceKey.NODE_FEATURES.value] = gym.spaces.Dict(
+                {
+                    node_type: gym.spaces.Box(
+                        low=-np.inf,
+                        high=np.inf,
+                        shape=matrix.shape,  # type: ignore[attr-defined]
+                        dtype=np.float32,
+                    )
+                    for node_type, matrix in initial_observation[
+                        "node_features_dict"
+                    ].items()
+                }
+            )
+            if self.use_padding:
+                # `MultiBinary` is not used because its dtype is an integer.
+                # Vectorized environments would convert the mask to integers,
+                # and `features[mask]` would return the wrong rows.
+                spaces[ObservationSpaceKey.NODE_MASK.value] = gym.spaces.Dict(
+                    {
+                        node_type: gym.spaces.Box(
+                            low=0,
+                            high=1,
+                            shape=(len(matrix),),  # type: ignore[arg-type]
+                            dtype=np.bool_,  # type: ignore[arg-type]
+                        )
+                        for node_type, matrix in initial_observation[
+                            "node_features_dict"
+                        ].items()
+                    }
                 )
-                for feature_type, matrix in
-                self.composite_observer.features.items()
-            }
-        )
-        obs_space[ObservationSpaceKey.NODE_FEATURES] = node_features_space
-
-        return obs_space
+        return gym.spaces.Dict(spaces)
 
     def reset(
         self,
@@ -319,11 +351,8 @@ class SingleJobShopGraphEnv(gym.Env):
             A tuple containing the following elements:
 
             - The observation of the environment.
-            - A dictionary with additional information, keys
-                include: "feature_names", the names of the features in the
-                observation; and "available_operations_with_ids", a list of
-                available a list of available actions in the form of
-                (operation_id, machine_id, job_id).
+            - A dictionary with additional information. It contains the key
+              "feature_names", the names of the features in the observation.
         """
         super().reset(seed=seed, options=options)
         self.dispatcher.reset()
@@ -340,7 +369,11 @@ class SingleJobShopGraphEnv(gym.Env):
                 The action to take. The action is a tuple of two integers
                 (operation_id, machine_id):
                 the operation ID and the machine ID in which to schedule the
-                operation.
+                operation. The machine ID can be -1 if the operation can only
+                be processed by one machine.
+
+        Raises:
+            ValidationError: If the action is invalid.
 
         Returns:
             A tuple containing the following elements:
@@ -353,17 +386,9 @@ class SingleJobShopGraphEnv(gym.Env):
               contains the following keys: "feature_names", the names of the
               features in the observation.
         """
-        node_operation_id, node_machine_id = action
-        operation = self.job_shop_graph.nodes_map[
-            ("operation", node_operation_id)
-        ].operation
-        if node_machine_id == -1:
-            machine_id = operation.machine_id
-        else:
-            machine_id = self.job_shop_graph.nodes_map[
-                ("machine", node_machine_id)
-            ].machine_id
-
+        operation, machine_id = get_operation_and_machine_id(
+            self.job_shop_graph, *action
+        )
         self.dispatcher.dispatch(operation, machine_id)
 
         obs = self.get_observation()
@@ -377,32 +402,92 @@ class SingleJobShopGraphEnv(gym.Env):
 
     def get_observation(self) -> ObservationDict:
         """Returns the current observation of the environment."""
-        node_features_dict: dict[str, NDArray[np.float32]] = {}
-        removed_nodes = self.job_shop_graph.removed_nodes
-
-        for feature_type, matrix in self.composite_observer.features.items():
-            # Use the provided mapping for robust conversion
-            node_type = _FEATURE_TYPE_STR_TO_NODE_TYPE[feature_type.value]
-            removed_mask = removed_nodes.get(node_type.name.lower())
-
-            current_matrix = matrix
-            if removed_mask is not None:
-                # The mask is True for removed nodes; invert to get active ones
-                active_mask = ~np.array(removed_mask, dtype=bool)
-                current_matrix = matrix[active_mask]
-
-            node_features_dict[feature_type.value] = current_matrix
-
-        # Construct the final observation dictionary with the nested structure
-        observation: ObservationDict = {
-            ObservationSpaceKey.EDGE_INDEX:  # type: ignore
-            self.job_shop_graph.edge_index_dict,
-            ObservationSpaceKey.ACTION_MASK:  # type: ignore
-            self.get_available_actions_with_ids(),
-            ObservationSpaceKey.NODE_FEATURES:  # type: ignore
-            node_features_dict,
-        }
+        observation = self._get_observation_without_padding()
+        if self.use_padding:
+            self._add_padding(observation)
         return observation
+
+    def _get_observation_without_padding(self) -> ObservationDict:
+        """Returns the observation with only the nodes that are still in the
+        graph."""
+        observation: ObservationDict = {
+            "edge_index_dict": self.job_shop_graph.edge_index_dict,
+            "available_operations_with_ids": (
+                self.get_available_actions_with_ids()
+            ),
+        }
+        node_features: dict[str, NDArray[np.float32]] = {}
+        for feature_type, features in self.composite_observer.features.items():
+            matrix: NDArray[np.float32] = features.copy()
+            node_type = _FEATURE_TYPE_TO_NODE_TYPE[feature_type]
+            if has_node_type(self.job_shop_graph, node_type):
+                # Rows are sorted by instance id. Select the ones of the nodes
+                # that remain in the graph, sorted by their local id.
+                instance_ids = [
+                    node.instance_id
+                    for node in self.job_shop_graph.nodes_by_type[node_type]
+                ]
+                matrix = matrix[np.array(instance_ids, dtype=np.int64)]
+            node_features[node_type.name.lower()] = matrix
+        if node_features:
+            observation["node_features_dict"] = (
+                node_features  # type: ignore[typeddict-item]
+            )
+        return observation
+
+    def _add_padding(self, observation: ObservationDict) -> None:
+        """Pads the arrays to the shapes defined in the observation space.
+
+        It also adds the masks that indicate which rows of the node features
+        are not padding.
+
+        Raises:
+            ValidationError:
+                If an array does not fit in the observation space.
+        """
+        if "node_features_dict" in observation:
+            observation["node_mask_dict"] = {  # type: ignore[typeddict-item]
+                node_type: np.ones(
+                    len(matrix),  # type: ignore[arg-type]
+                    dtype=np.bool_,
+                )
+                for node_type, matrix in observation[
+                    "node_features_dict"
+                ].items()
+            }
+        for key, space in self.observation_space.spaces.items():
+            value = observation[key]  # type: ignore[literal-required]
+            if not isinstance(space, gym.spaces.Dict):
+                padded_value: Any = self._pad_array(value, space)
+            else:
+                unknown_keys = set(value) - set(space.spaces)
+                if unknown_keys:
+                    raise ValidationError(
+                        f"{unknown_keys} are not in the observation space of "
+                        f"'{key}'. It is defined from the initial graph. "
+                        "Padding cannot be used if new types are added later."
+                    )
+                # The biggest instance of `MultiJobShopGraphEnv` may have edge
+                # types that are not present in the current one.
+                padded_value = {
+                    subkey: self._pad_array(
+                        value.get(subkey, np.empty((2, 0))), subspace
+                    )
+                    for subkey, subspace in space.spaces.items()
+                }
+            observation[key] = padded_value  # type: ignore[literal-required]
+
+    @staticmethod
+    def _pad_array(array: NDArray[Any], space: gym.Space) -> NDArray[Any]:
+        assert space.shape is not None  # For the type checker
+        assert space.dtype is not None
+        is_mask = space.dtype == np.bool_
+        return add_padding(
+            array,
+            space.shape,
+            padding_value=False if is_mask else -1,
+            dtype=space.dtype.type,
+        )
 
     def render(self):
         """Renders the environment.
@@ -424,37 +509,28 @@ class SingleJobShopGraphEnv(gym.Env):
             self.gantt_chart_creator.create_gif()
 
     def get_available_actions_with_ids(self) -> NDArray[np.int32]:
-        """Returns a list of available actions in the form of
-        (operation_id, machine_id, job_id)."""
-        available_operations = self.dispatcher.available_operations()
-        available_operations_with_ids = []
-        for operation in available_operations:
-            # For now only local operation ids are obtained
-            # from the graph
-            # jobs or machine ids will not be included
-            # if not present in the graph
-            operation_id = self.job_shop_graph.get_operation_node(
-                operation.operation_id
-            ).node_id[1]
-            if len(self.job_shop_graph.nodes_by_type[NodeType.JOB]) > 0:
-                job_id = self.job_shop_graph.get_job_node(
-                    operation.job_id
-                ).node_id[1]
-            else:
-                job_id = -1  # Use -1 to indicate job_id is not in the graph
-            if len(self.job_shop_graph.nodes_by_type[NodeType.MACHINE]) > 0:
-                for machine_id in operation.machines:
-                    machine_id = self.job_shop_graph.get_machine_node(
-                        machine_id
-                    ).node_id[1]
-                    available_operations_with_ids.append(
-                        [operation_id, machine_id, job_id]
-                    )
-            else:
-                available_operations_with_ids.append(
-                    [operation_id, -1, job_id]
-                )
-        return np.array(available_operations_with_ids, dtype=np.int32)
+        """Returns an array of shape (num_actions, 3) with the available
+        actions.
+
+        Each row has the form (operation_id, machine_id, job_id). These are the
+        local ids of the nodes in the current graph. If the graph does not have
+        machine nodes, the id of the machine in the instance is used. If it
+        does not have job nodes, the job id is -1. The array is never padded.
+        """
+        graph = self.job_shop_graph
+        has_machine_nodes = has_node_type(graph, NodeType.MACHINE)
+        has_job_nodes = has_node_type(graph, NodeType.JOB)
+        actions: list[tuple[int, int, int]] = []
+        for operation in self.dispatcher.available_operations():
+            operation_node = graph.get_operation_node(operation.operation_id)
+            job_id = -1
+            if has_job_nodes:
+                job_id = graph.get_job_node(operation.job_id).node_id[1]
+            for machine_id in operation.machines:
+                if has_machine_nodes:
+                    machine_id = graph.get_machine_node(machine_id).node_id[1]
+                actions.append((operation_node.node_id[1], machine_id, job_id))
+        return np.array(actions, dtype=np.int32).reshape(-1, 3)
 
     def validate_action(self, action: tuple[int, int]) -> None:
         """Validates that the action is legal in the current state.
@@ -462,25 +538,15 @@ class SingleJobShopGraphEnv(gym.Env):
         Args:
             action:
                 The action to validate. The action is a tuple of two integers
-                (job_id, machine_id).
+                (operation_id, machine_id), as in :meth:`step`.
 
         Raises:
             ValidationError: If the action is invalid.
         """
-        job_id, machine_id = action
-        if not 0 <= job_id < self.instance.num_jobs:
-            raise ValidationError(f"Invalid job_id {job_id}")
-
-        if not -1 <= machine_id < self.instance.num_machines:
-            raise ValidationError(f"Invalid machine_id {machine_id}")
-
-        # Check if job has operations left
-        job = self.instance.jobs[job_id]
-        if self.dispatcher.job_next_operation_index[job_id] >= len(job):
-            raise ValidationError(f"Job {job_id} has no operations left")
-
-        next_operation = self.dispatcher.next_operation(job_id)
-        if machine_id == -1 and len(next_operation.machines) > 1:
+        operation, _ = get_operation_and_machine_id(
+            self.job_shop_graph, *action
+        )
+        if not self.dispatcher.is_operation_ready(operation):
             raise ValidationError(
-                f"Operation {next_operation} requires a machine_id"
+                f"Operation {operation} is not ready to be scheduled."
             )

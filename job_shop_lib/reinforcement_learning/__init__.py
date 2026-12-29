@@ -9,8 +9,6 @@
     MultiJobShopGraphEnv
     ObservationDict
     ObservationSpaceKey
-    ResourceTaskGraphObservation
-    ResourceTaskGraphObservationDict
     RewardObserver
     MakespanReward
     IdleTimeReward

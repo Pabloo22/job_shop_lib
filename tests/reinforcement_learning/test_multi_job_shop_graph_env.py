@@ -14,7 +14,6 @@ from job_shop_lib.dispatching import Dispatcher, DispatcherObserver
 from job_shop_lib.dispatching.feature_observers import (
     CompositeFeatureObserver,
     IsCompletedObserver,
-    FeatureType,
 )
 from job_shop_lib.graphs import NodeType
 from job_shop_lib.graphs.graph_updaters import ResidualGraphUpdater
@@ -118,7 +117,7 @@ def test_observation(
 
         # 2. Verify that features of completed operations are removed (sum to zero)
         op_features = obs[ObservationSpaceKey.NODE_FEATURES.value][
-            FeatureType.OPERATIONS.value
+            NodeType.OPERATION.name.lower()
         ]
         op_completed_feats_sum = np.sum(op_features)
         assert op_completed_feats_sum == 0, (

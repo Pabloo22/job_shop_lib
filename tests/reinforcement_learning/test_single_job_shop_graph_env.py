@@ -13,10 +13,6 @@ from job_shop_lib.reinforcement_learning import (
     ObservationDict,
 )
 
-from job_shop_lib.dispatching.feature_observers import (
-    FeatureType,
-)
-
 from job_shop_lib.graphs import NodeType
 
 
@@ -107,17 +103,17 @@ def test_observation(
         # removing completed operation nodes from the graph, thus returning correct node_features_dict
         op_completed_feats_sum = np.sum(
             obs[ObservationSpaceKey.NODE_FEATURES.value][
-                FeatureType.OPERATIONS.value
+                NodeType.OPERATION.name.lower()
             ]
         )
         assert (
             op_completed_feats_sum == 0
         ), f"Operation features are not correctly removed, sum should be 0 but got {op_completed_feats_sum}"
         assert obs[ObservationSpaceKey.NODE_FEATURES.value][
-            FeatureType.OPERATIONS.value
+            NodeType.OPERATION.name.lower()
         ].shape[0] == len(
             env.job_shop_graph.nodes_by_type[NodeType.OPERATION]
-        ), f"Operation features shape mismatch: {obs[ObservationSpaceKey.NODE_FEATURES.value][FeatureType.OPERATIONS.value].shape[0]} != {len(env.job_shop_graph.nodes_by_type[NodeType.OPERATION])}"
+        ), f"Operation features shape mismatch: {obs[ObservationSpaceKey.NODE_FEATURES.value][NodeType.OPERATION.name.lower()].shape[0]} != {len(env.job_shop_graph.nodes_by_type[NodeType.OPERATION])}"
 
     assert env.dispatcher.schedule.is_complete()
     try:
