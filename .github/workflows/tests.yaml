@@ -14,6 +14,12 @@ jobs:
       matrix:
         operating-system: [ubuntu-latest, windows-latest, macos-latest]
         python-version: ["3.10", "3.11", "3.12"]
+        # GitHub often has no free macOS machines, so we only use one there.
+        exclude:
+          - operating-system: macos-latest
+            python-version: "3.10"
+          - operating-system: macos-latest
+            python-version: "3.11"
 
     steps:
     - name: Checkout code
