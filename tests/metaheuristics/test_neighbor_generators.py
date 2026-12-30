@@ -2,7 +2,7 @@ import random
 
 import pytest
 
-from job_shop_lib import Schedule
+from job_shop_lib import JobShopInstance, Operation, Schedule
 from job_shop_lib.dispatching.rules import DispatchingRuleSolver
 from job_shop_lib.metaheuristics import (
     swap_adjacent_operations,
@@ -123,3 +123,38 @@ def test_generators_return_same_instance_object(
         neighbor = gen(example_schedule, None)
         assert neighbor.instance is example_schedule.instance
         _assert_valid_schedule(neighbor)
+
+
+def test_swap_in_critical_path_with_recirculation():
+    """The critical operations must be swapped even if their jobs visited the
+    machine before."""
+    instance = JobShopInstance(
+        [
+            [Operation(0, 1), Operation(1, 1), Operation(0, 5)],
+            [Operation(0, 1), Operation(1, 9), Operation(0, 5)],
+        ]
+    )
+    schedule = Schedule.from_job_sequences(instance, [[0, 1, 1, 0], [0, 1]])
+    path = [op.operation.operation_id for op in schedule.critical_path()]
+    assert path == [0, 3, 4, 5, 2]
+
+    neighbors = {
+        tuple(
+            swap_in_critical_path(
+                schedule, random.Random(seed)
+            ).job_sequences()[0]
+        )
+        for seed in range(20)
+    }
+    assert neighbors == {(1, 0, 1, 0), (0, 1, 0, 1)}
+
+
+def test_swap_in_critical_path_skips_operations_of_the_same_job():
+    """Swapping two operations of the same job does not change anything."""
+    instance = JobShopInstance(
+        [[Operation(0, 5), Operation(0, 5)], [Operation(0, 1)]]
+    )
+    schedule = Schedule.from_job_sequences(instance, [[1, 0, 0]])
+    for seed in range(20):
+        neighbor = swap_in_critical_path(schedule, random.Random(seed))
+        assert neighbor.job_sequences() == [[0, 1, 0]]
