@@ -163,7 +163,10 @@ def swap_in_critical_path(
     possible_swaps: list[tuple[ScheduledOperation, ScheduledOperation]] = []
     for i, current_scheduled_op in enumerate(critical_path[:-1]):
         next_scheduled_op = critical_path[i + 1]
-        if current_scheduled_op.machine_id == next_scheduled_op.machine_id:
+        if (
+            current_scheduled_op.machine_id == next_scheduled_op.machine_id
+            and current_scheduled_op.job_id != next_scheduled_op.job_id
+        ):
             possible_swaps.append((current_scheduled_op, next_scheduled_op))
 
     if not possible_swaps:
@@ -172,8 +175,10 @@ def swap_in_critical_path(
     op1, op2 = random_generator.choice(possible_swaps)
     job_sequences = schedule.job_sequences()
     machine_id = op1.machine_id
-    idx1 = job_sequences[machine_id].index(op1.operation.job_id)
-    idx2 = job_sequences[machine_id].index(op2.operation.job_id)
+    # A job can appear more than once in the sequence (recirculation), so we
+    # look for the operations instead of the job ids.
+    idx1 = schedule.schedule[machine_id].index(op1)
+    idx2 = schedule.schedule[machine_id].index(op2)
 
     job_sequences[machine_id][idx1], job_sequences[machine_id][idx2] = (
         job_sequences[machine_id][idx2],
