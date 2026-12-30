@@ -3,7 +3,7 @@
 import random
 from collections.abc import Sequence
 
-from job_shop_lib import JobShopInstance
+from job_shop_lib import JobShopInstance, Operation
 from job_shop_lib.dispatching import Dispatcher
 from job_shop_lib.dispatching.feature_observers import (
     DurationObserver,
@@ -202,3 +202,28 @@ def test_largest_processing_time_rule_factory():
     """Tests that the factory resolves the rule correctly."""
     rule = dispatching_rule_factory("largest_processing_time")
     assert rule.__name__ == "largest_processing_time_rule"
+
+
+def test_score_based_rule_with_tie_breaker_ignores_unavailable_jobs():
+    """Jobs without available operations keep a default score of 0, which is
+    higher than the negative scores of the jobs that can be dispatched."""
+    instance = JobShopInstance(
+        [[Operation(0, 3)], [Operation(1, 2), Operation(0, 4)]]
+    )
+    dispatcher = Dispatcher(instance)
+    dispatcher.dispatch(instance.jobs[0][0])
+
+    rule = score_based_rule_with_tie_breaker(
+        [shortest_processing_time_score, first_come_first_served_score]
+    )
+    assert rule(dispatcher) == instance.jobs[1][0]
+
+
+def test_score_based_rule_with_tie_breaker_ignores_discarded_jobs(
+    dispatcher: Dispatcher,
+):
+    """The tie breaker only compares the jobs that are still tied."""
+    rule = score_based_rule_with_tie_breaker(
+        [lambda _: [1, 1, 0], lambda _: [0, 1, 2]]
+    )
+    assert rule(dispatcher).job_id == 1
