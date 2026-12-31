@@ -705,9 +705,9 @@ class Dispatcher:
         current time is greater than or equal to the end time of the operation.
         """
         scheduled_operations = set(self.scheduled_operations())
-        ongoing_operations = set(self.ongoing_operations())
-        completed_operations = scheduled_operations - ongoing_operations
-        return completed_operations
+        return scheduled_operations.difference(
+            self.uncompleted_scheduled_operations()
+        )
 
     @_dispatcher_cache
     def uncompleted_operations(self) -> list[Operation]:
@@ -725,7 +725,7 @@ class Dispatcher:
         uncompleted_operations = list(self.unscheduled_operations())
         uncompleted_operations.extend(
             scheduled_operation.operation
-            for scheduled_operation in self.ongoing_operations()
+            for scheduled_operation in self.uncompleted_scheduled_operations()
         )
         return uncompleted_operations
 
@@ -736,15 +736,23 @@ class Dispatcher:
         This method returns the operations that have been scheduled and are
         currently being processed by the machines.
         """
+        return [
+            item
+            for item in self.uncompleted_scheduled_operations()
+            if self.is_ongoing(item)
+        ]
+
+    @_dispatcher_cache
+    def uncompleted_scheduled_operations(self) -> list[ScheduledOperation]:
+        """Returns scheduled operations still queued or in progress."""
         current_time = self.current_time()
-        ongoing_operations = []
+        unfinished = []
         for machine_schedule in self.schedule.schedule:
-            for scheduled_operation in reversed(machine_schedule):
-                is_completed = scheduled_operation.end_time <= current_time
-                if is_completed:
+            for item in reversed(machine_schedule):
+                if item.end_time <= current_time:
                     break
-                ongoing_operations.append(scheduled_operation)
-        return ongoing_operations
+                unfinished.append(item)
+        return unfinished
 
     def is_scheduled(self, operation: Operation) -> bool:
         """Checks if the given operation has been scheduled."""

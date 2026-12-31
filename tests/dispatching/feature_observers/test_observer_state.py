@@ -96,3 +96,18 @@ def test_dates_observer_is_relative_to_initial_current_time():
     assert dispatcher.current_time() == 5
     observer = DatesObserver(dispatcher)
     assert observer.features[FeatureType.OPERATIONS][0, 0] == 0
+
+
+def test_scheduled_counts_include_queued_operations():
+    instance = JobShopInstance(
+        [[Operation(0, 5)], [Operation(0, 2)], [Operation(1, 1)]]
+    )
+    dispatcher = Dispatcher(instance)
+    dispatcher.dispatch(instance.jobs[0][0])
+    dispatcher.dispatch(instance.jobs[1][0])
+
+    observer = IsScheduledObserver(
+        dispatcher, feature_types=FeatureType.MACHINES
+    )
+    assert len(dispatcher.ongoing_operations()) == 1
+    assert observer.features[FeatureType.MACHINES][0, 0] == 2

@@ -40,9 +40,8 @@ class IsScheduledObserver(FeatureObserver):
         self._update_ongoing_operation_counts()
 
     def _update_ongoing_operation_counts(self):
-        ongoing_operations = self.dispatcher.ongoing_operations()
         self.set_features_to_zero(exclude=FeatureType.OPERATIONS)
-        for scheduled_op in ongoing_operations:
+        for scheduled_op in self.dispatcher.uncompleted_scheduled_operations():
             if FeatureType.MACHINES in self.features:
                 machine_id = scheduled_op.machine_id
                 self.features[FeatureType.MACHINES][machine_id, 0] += 1.0
