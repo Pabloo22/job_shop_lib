@@ -96,3 +96,27 @@ def test_dates_observer_is_relative_to_initial_current_time():
     assert dispatcher.current_time() == 5
     observer = DatesObserver(dispatcher)
     assert observer.features[FeatureType.OPERATIONS][0, 0] == 0
+
+
+@pytest.mark.parametrize(
+    ("observer_type", "remaining"),
+    [(DurationObserver, [3, 0, 3]), (RemainingOperationsObserver, [1, 0, 1])],
+)
+def test_flexible_operation_leaves_all_eligible_machines(
+    observer_type: type[FeatureObserver], remaining: list[int]
+):
+    jobs = [[Operation([0, 1], 5)], [Operation([0, 2], 3)]]
+    dispatcher = Dispatcher(JobShopInstance(jobs))
+    machines = FeatureType.MACHINES
+    early = observer_type(dispatcher, feature_types=machines)
+    dispatcher.dispatch(jobs[0][0], machine_id=1)
+    late = observer_type(dispatcher, feature_types=machines)
+
+    for observer in (early, late):
+        np.testing.assert_array_equal(
+            observer.features[machines][:, 0], remaining
+        )
+
+    dispatcher.dispatch(jobs[1][0], machine_id=0)
+    for observer in (early, late):
+        np.testing.assert_array_equal(observer.features[machines], 0)

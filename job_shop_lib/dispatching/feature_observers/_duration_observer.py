@@ -97,9 +97,12 @@ class DurationObserver(FeatureObserver):
     def _update_machine_durations(
         self, scheduled_operation: ScheduledOperation
     ):
-        machine_id = scheduled_operation.machine_id
-        op_duration = scheduled_operation.operation.duration
-        self.features[FeatureType.MACHINES][machine_id, 0] -= op_duration
+        # machine_loads counts the operation on every eligible machine.
+        operation = scheduled_operation.operation
+        for machine_id in operation.machines:
+            self.features[FeatureType.MACHINES][machine_id, 0] -= (
+                operation.duration
+            )
 
     def _update_job_durations(self, scheduled_operation: ScheduledOperation):
         operation_duration = scheduled_operation.operation.duration
