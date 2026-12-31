@@ -28,5 +28,5 @@ class RemainingOperationsObserver(FeatureObserver):
             job_id = scheduled_operation.job_id
             self.features[FeatureType.JOBS][job_id, 0] -= 1
         if FeatureType.MACHINES in self.features:
-            machine_id = scheduled_operation.machine_id
-            self.features[FeatureType.MACHINES][machine_id, 0] -= 1
+            for machine_id in scheduled_operation.operation.machines:
+                self.features[FeatureType.MACHINES][machine_id, 0] -= 1
