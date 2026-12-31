@@ -251,6 +251,41 @@ def _setup_time_of_ten(
     return no_setup_time_calculator(dispatcher, operation, machine_id) + 10
 
 
+def test_ongoing_excludes_operations_queued_on_a_busy_machine():
+    instance = JobShopInstance(
+        [
+            [Operation(0, 5)],
+            [Operation(0, 2)],
+            [Operation(1, 5), Operation(1, 1)],
+        ]
+    )
+    dispatcher = Dispatcher(instance)
+    first, queued = instance.jobs[0][0], instance.jobs[1][0]
+    dispatcher.dispatch(first)
+    dispatcher.dispatch(queued)
+    running, waiting = dispatcher.schedule.schedule[0]
+
+    # Machine 1 can still start at time zero. Machine 0 has work queued.
+    assert dispatcher.current_time() == 0
+    assert dispatcher.ongoing_operations() == [running]
+    assert not dispatcher.completed_operations()
+    assert set(dispatcher.uncompleted_operations()) == {
+        first,
+        queued,
+        *instance.jobs[2],
+    }
+
+    # At the boundary the first operation is complete and the next is active.
+    dispatcher.dispatch(instance.jobs[2][0])
+    assert dispatcher.current_time() == 5
+    assert dispatcher.ongoing_operations() == [waiting]
+    assert running in dispatcher.completed_operations()
+    assert set(dispatcher.uncompleted_operations()) == {
+        queued,
+        instance.jobs[2][1],
+    }
+
+
 def test_uncompleted_operations_does_not_modify_unscheduled_operations():
     jobs = [
         [Operation(0, 5), Operation(1, 1)],
